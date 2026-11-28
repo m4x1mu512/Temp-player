@@ -1457,6 +1457,7 @@ fun ExpandablePlayerSheet(
                                                     useBlackSwatchBlackPlayButton -> Color.Black
                                                     useLightBlackSwatchDarkGrayPlayButton -> Color(0xFF454545)
                                                     useLightWhiteSwatchLightGrayPlayButton -> Color(0xFFD3D3D3)
+                                                    useWhiteSwatchLightGrayPlayButton -> Color(0xFFD3D3D3)
                                                     else -> MaterialTheme.colorScheme.primary
                                                 },
                                                 contentColor = when {
