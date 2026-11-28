@@ -361,7 +361,11 @@ fun SettingsScreen(
                                         )
                                         .border(
                                             width = if (isSelected) 2.5.dp else 1.dp,
-                                            color = if (isSelected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                                            color = when {
+                                                isSelected -> MaterialTheme.colorScheme.onSurface
+                                                accent == AccentColor.WHITE -> Color(0x22888888)
+                                                else -> Color.Transparent
+                                            },
                                             shape = CircleShape
                                         )
                                         .clip(CircleShape)
