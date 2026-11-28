@@ -390,6 +390,13 @@ fun ExpandablePlayerSheet(
             miniPlayerBgMode == MiniPlayerBgMode.DARK &&
             miniPlayerCustomColor == 0xFF242424L
 
+    // The penultimate light monochrome swatch (#E6E6E6) also uses a dark-gray
+    // Play button in the legacy expanded mini-player.
+    val useLightBlackSwatchDarkGrayPlayButton =
+        !liquidGlassPlayerEnabled &&
+            miniPlayerBgMode == MiniPlayerBgMode.LIGHT &&
+            miniPlayerCustomColor == 0xFFE6E6E6L
+
     // The final dark monochrome swatch (#555555) uses a light-gray Play button.
     val useWhiteSwatchLightGrayPlayButton =
         !liquidGlassPlayerEnabled &&
@@ -1439,6 +1446,10 @@ fun ExpandablePlayerSheet(
                                         FilledIconButton(
                                             onClick = { viewModel.togglePlayPause() },
                                             colors = IconButtonDefaults.filledIconButtonColors(
+                                                containerColor = when {
+                                                    useLightBlackSwatchDarkGrayPlayButton -> Color(0xFF454545)
+                                                    else -> MaterialTheme.colorScheme.primary
+                                                },
                                                 contentColor = when {
                                                     !liquidGlassPlayerEnabled &&
                                                         (miniPlayerBgMode == MiniPlayerBgMode.ALBUM_ART ||
@@ -1758,6 +1769,7 @@ fun ExpandablePlayerSheet(
                                         onClick = { viewModel.togglePlayPause() },
                                         colors = IconButtonDefaults.filledIconButtonColors(
                                             containerColor = when {
+                                                useLightBlackSwatchDarkGrayPlayButton -> Color(0xFF454545)
                                                 useBlackSwatchDarkGrayPlayButton -> Color(0xFF454545)
                                                 useWhiteSwatchLightGrayPlayButton -> Color(0xFFD3D3D3)
                                                 useDarkAlbumArtExpandedPlayStyle -> darkAlbumArtExpandedPlayButtonColor
