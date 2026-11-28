@@ -403,6 +403,13 @@ fun ExpandablePlayerSheet(
             miniPlayerBgMode == MiniPlayerBgMode.DARK &&
             miniPlayerCustomColor == 0xFF555555L
 
+    // The final light monochrome swatch (white) uses a light-gray Play button
+    // in both orientations of the legacy expanded mini-player.
+    val useLightWhiteSwatchLightGrayPlayButton =
+        !liquidGlassPlayerEnabled &&
+            miniPlayerBgMode == MiniPlayerBgMode.LIGHT &&
+            miniPlayerCustomColor == 0xFFFFFFFFL
+
     val playerControlsAccentColor = when (miniPlayerBgMode) {
         MiniPlayerBgMode.LIGHT, MiniPlayerBgMode.DARK ->
             selectedMonochromeAccent?.let {
@@ -1449,6 +1456,7 @@ fun ExpandablePlayerSheet(
                                                 containerColor = when {
                                                     useBlackSwatchBlackPlayButton -> Color.Black
                                                     useLightBlackSwatchDarkGrayPlayButton -> Color(0xFF454545)
+                                                    useLightWhiteSwatchLightGrayPlayButton -> Color(0xFFD3D3D3)
                                                     else -> MaterialTheme.colorScheme.primary
                                                 },
                                                 contentColor = when {
@@ -1772,6 +1780,7 @@ fun ExpandablePlayerSheet(
                                             containerColor = when {
                                                 useBlackSwatchBlackPlayButton -> Color.Black
                                                 useLightBlackSwatchDarkGrayPlayButton -> Color(0xFF454545)
+                                                useLightWhiteSwatchLightGrayPlayButton -> Color(0xFFD3D3D3)
                                                 useWhiteSwatchLightGrayPlayButton -> Color(0xFFD3D3D3)
                                                 useDarkAlbumArtExpandedPlayStyle -> darkAlbumArtExpandedPlayButtonColor
                                                 useWhiteAccentOnLightPlayer -> Color(0xFFE5E5EB)
