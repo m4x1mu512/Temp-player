@@ -1439,16 +1439,15 @@ fun ExpandablePlayerSheet(
                                         FilledIconButton(
                                             onClick = { viewModel.togglePlayPause() },
                                             colors = IconButtonDefaults.filledIconButtonColors(
-                                                contentColor = if (
-                                                    !liquidGlassPlayerEnabled && (
-                                                        miniPlayerBgMode == MiniPlayerBgMode.ALBUM_ART ||
+                                                contentColor = when {
+                                                    !liquidGlassPlayerEnabled &&
+                                                        (miniPlayerBgMode == MiniPlayerBgMode.ALBUM_ART ||
                                                             (miniPlayerBgMode == MiniPlayerBgMode.LIGHT &&
-                                                                selectedMonochromeAccent != null)
-                                                        )
-                                                ) {
-                                                    Color.Black
-                                                } else {
-                                                    MaterialTheme.colorScheme.onPrimary
+                                                                selectedMonochromeAccent != null)) -> Color.Black
+                                                    !liquidGlassPlayerEnabled &&
+                                                        miniPlayerBgMode == MiniPlayerBgMode.DARK &&
+                                                        selectedMonochromeAccent != null -> Color.White
+                                                    else -> MaterialTheme.colorScheme.onPrimary
                                                 }
                                             ),
                                             modifier = Modifier.size(56.dp).testTag("player_play_pause_button")
