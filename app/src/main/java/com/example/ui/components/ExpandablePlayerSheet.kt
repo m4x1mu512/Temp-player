@@ -383,9 +383,9 @@ fun ExpandablePlayerSheet(
             miniPlayerBgMode == MiniPlayerBgMode.DARK &&
             selectedMonochromeAccent != null
 
-    // The penultimate dark monochrome swatch (#242424) uses a dark-gray
+    // The penultimate dark monochrome swatch (#242424) uses a black
     // Play button in the legacy expanded mini-player.
-    val useBlackSwatchDarkGrayPlayButton =
+    val useBlackSwatchBlackPlayButton =
         !liquidGlassPlayerEnabled &&
             miniPlayerBgMode == MiniPlayerBgMode.DARK &&
             miniPlayerCustomColor == 0xFF242424L
@@ -1447,6 +1447,7 @@ fun ExpandablePlayerSheet(
                                             onClick = { viewModel.togglePlayPause() },
                                             colors = IconButtonDefaults.filledIconButtonColors(
                                                 containerColor = when {
+                                                    useBlackSwatchBlackPlayButton -> Color.Black
                                                     useLightBlackSwatchDarkGrayPlayButton -> Color(0xFF454545)
                                                     else -> MaterialTheme.colorScheme.primary
                                                 },
@@ -1769,8 +1770,8 @@ fun ExpandablePlayerSheet(
                                         onClick = { viewModel.togglePlayPause() },
                                         colors = IconButtonDefaults.filledIconButtonColors(
                                             containerColor = when {
+                                                useBlackSwatchBlackPlayButton -> Color.Black
                                                 useLightBlackSwatchDarkGrayPlayButton -> Color(0xFF454545)
-                                                useBlackSwatchDarkGrayPlayButton -> Color(0xFF454545)
                                                 useWhiteSwatchLightGrayPlayButton -> Color(0xFFD3D3D3)
                                                 useDarkAlbumArtExpandedPlayStyle -> darkAlbumArtExpandedPlayButtonColor
                                                 useWhiteAccentOnLightPlayer -> Color(0xFFE5E5EB)
