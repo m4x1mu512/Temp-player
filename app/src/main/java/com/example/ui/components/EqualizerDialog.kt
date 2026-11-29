@@ -187,7 +187,7 @@ fun EqualizerDialog(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
                             Text(
-                                text = "Эквалайзер и эффекты",
+                                text = "Эквалайзер",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
