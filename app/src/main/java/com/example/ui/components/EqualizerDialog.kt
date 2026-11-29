@@ -336,7 +336,7 @@ fun EqualizerDialog(
                         ) {
                             Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Сбросить всё", maxLines = 1, fontSize = 13.sp)
+                            Text("Сбросить", maxLines = 1, fontSize = 13.sp)
                         }
                         Button(
                             onClick = onDismiss,
