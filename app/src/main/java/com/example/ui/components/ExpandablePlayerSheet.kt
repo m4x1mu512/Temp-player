@@ -1275,7 +1275,7 @@ fun ExpandablePlayerSheet(
                                         modifier = Modifier.testTag("player_sleep_timer_button")
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.Bedtime,
+                                            imageVector = if (sleepTimerMode != 0) Icons.Default.Bedtime else Icons.Outlined.Bedtime,
                                             contentDescription = "Таймер сна",
                                             tint = if (sleepTimerMode != 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                                         )
