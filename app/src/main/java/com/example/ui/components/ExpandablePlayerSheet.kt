@@ -67,7 +67,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bedtime
-import androidx.compose.material.icons.outlined.Bedtime as BedtimeOutlined
+import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Forward10
@@ -2162,7 +2162,7 @@ private fun LiquidGlassExpandedPlayer(
                 Row {
                     IconButton(onClick = onSleepTimer, modifier = Modifier.testTag("liquid_glass_sleep_timer")) {
                         Icon(
-                            imageVector = if (isSleepTimerActive) Icons.Default.Bedtime else BedtimeOutlined,
+                            imageVector = if (isSleepTimerActive) Icons.Default.Bedtime else Icons.Outlined.Bedtime,
                             contentDescription = "Таймер сна",
                             tint = Color.White
                         )
@@ -2531,7 +2531,7 @@ private fun LiquidGlassLandscapeContent(
                     Row {
                         IconButton(onClick = onSleepTimer, modifier = Modifier.testTag("liquid_glass_sleep_timer")) {
                             Icon(
-                                imageVector = if (isSleepTimerActive) Icons.Default.Bedtime else BedtimeOutlined,
+                                imageVector = if (isSleepTimerActive) Icons.Default.Bedtime else Icons.Outlined.Bedtime,
                                 contentDescription = "Таймер сна",
                                 tint = Color.White
                             )
