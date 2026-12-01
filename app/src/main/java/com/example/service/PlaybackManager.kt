@@ -386,7 +386,11 @@ class PlaybackManager private constructor(private val context: Context) {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             val isThisPlayerActive = (isPlayerA && activePlayerIndex == 0) || (!isPlayerA && activePlayerIndex == 1)
             if (isThisPlayerActive) {
-                _isPlaying.value = isPlaying
+                val player = if (isPlayerA) playerA else playerB
+                // Keep the UI in the playing state while a seek temporarily moves
+                // ExoPlayer into BUFFERING. playWhenReady reflects the user's intent;
+                // isPlaying remains the actual state used by the visualizer/tracker.
+                _isPlaying.value = isPlaying || player?.playWhenReady == true
                 visualizerController.onPlaybackStateChanged(isPlaying)
                 if (isPlaying) {
                     startPositionTracking()
