@@ -67,6 +67,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.outlined.Bedtime as BedtimeOutlined
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Forward10
@@ -1857,6 +1858,7 @@ fun ExpandablePlayerSheet(
                         isShuffle = isShuffle,
                         repeatMode = repeatMode,
                         isFavorite = isCurrentTrackFavorite,
+                        isSleepTimerActive = sleepTimerMode != 0,
                         duration = duration,
                         positionFlow = positionFlow,
                         onCollapse = { collapseToMini() },
@@ -1970,6 +1972,7 @@ private fun LiquidGlassExpandedPlayer(
     isShuffle: Boolean,
     repeatMode: RepeatMode,
     isFavorite: Boolean,
+    isSleepTimerActive: Boolean,
     duration: Long,
     positionFlow: StateFlow<Long>,
     onCollapse: () -> Unit,
@@ -2118,6 +2121,7 @@ private fun LiquidGlassExpandedPlayer(
                 isShuffle = isShuffle,
                 repeatMode = repeatMode,
                 isFavorite = isFavorite,
+                isSleepTimerActive = isSleepTimerActive,
                 duration = duration,
                 positionFlow = positionFlow,
                 onCollapse = onCollapse,
@@ -2156,8 +2160,12 @@ private fun LiquidGlassExpandedPlayer(
                     Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Свернуть плеер", tint = Color.White)
                 }
                 Row {
-                    IconButton(onClick = onSleepTimer) {
-                        Icon(Icons.Default.Bedtime, contentDescription = "Таймер сна", tint = Color.White)
+                    IconButton(onClick = onSleepTimer, modifier = Modifier.testTag("liquid_glass_sleep_timer")) {
+                        Icon(
+                            imageVector = if (isSleepTimerActive) Icons.Default.Bedtime else BedtimeOutlined,
+                            contentDescription = "Таймер сна",
+                            tint = Color.White
+                        )
                     }
                     IconButton(onClick = onEqualizer) {
                         Icon(Icons.Default.Tune, contentDescription = "Эквалайзер", tint = Color.White)
@@ -2395,6 +2403,7 @@ private fun LiquidGlassLandscapeContent(
     isShuffle: Boolean,
     repeatMode: RepeatMode,
     isFavorite: Boolean,
+    isSleepTimerActive: Boolean,
     duration: Long,
     positionFlow: StateFlow<Long>,
     onCollapse: () -> Unit,
@@ -2520,8 +2529,12 @@ private fun LiquidGlassLandscapeContent(
                         Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Свернуть плеер", tint = Color.White)
                     }
                     Row {
-                        IconButton(onClick = onSleepTimer) {
-                            Icon(Icons.Default.Bedtime, contentDescription = "Таймер сна", tint = Color.White)
+                        IconButton(onClick = onSleepTimer, modifier = Modifier.testTag("liquid_glass_sleep_timer")) {
+                            Icon(
+                                imageVector = if (isSleepTimerActive) Icons.Default.Bedtime else BedtimeOutlined,
+                                contentDescription = "Таймер сна",
+                                tint = Color.White
+                            )
                         }
                         IconButton(onClick = onEqualizer) {
                             Icon(Icons.Default.Tune, contentDescription = "Эквалайзер", tint = Color.White)
