@@ -282,15 +282,33 @@ class PlaybackService : MediaSessionService() {
                 return playbackManager.duration.value.takeIf { it > 0L } ?: C.TIME_UNSET
             }
 
-            // Expose the live position and buffer of the active ExoPlayer explicitly.
-            // System media controls use these values together with the seek commands below
-            // to render and update the progress bar.
-            override fun getCurrentPosition(): Long = super.getCurrentPosition()
+            // The session player is a forwarding view over one ExoPlayer instance, while
+            // PlaybackManager can switch the active instance during crossfade. Always expose
+            // the manager's current player state so MediaController never caches the outgoing
+            // player's position or playWhenReady value after a hand-off.
+            override fun getPlayWhenReady(): Boolean {
+                return playbackManager.activePlayer?.playWhenReady
+                    ?: playbackManager.isPlaying.value
+            }
 
-            override fun getBufferedPosition(): Long = super.getBufferedPosition()
+            override fun isPlaying(): Boolean {
+                return playbackManager.activePlayer?.isPlaying
+                    ?: playbackManager.isPlaying.value
+            }
+
+            override fun getCurrentPosition(): Long {
+                return playbackManager.activePlayer?.currentPosition
+                    ?: playbackManager.playbackPosition.value
+            }
+
+            override fun getBufferedPosition(): Long {
+                return playbackManager.activePlayer?.bufferedPosition
+                    ?: super.getBufferedPosition()
+            }
 
             override fun isCurrentMediaItemSeekable(): Boolean {
-                return super.isCurrentMediaItemSeekable() || getDuration() > 0L
+                val active = playbackManager.activePlayer
+                return active?.isCurrentMediaItemSeekable == true || getDuration() > 0L
             }
 
             override fun getAvailableCommands(): Player.Commands {
