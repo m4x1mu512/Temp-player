@@ -16,7 +16,7 @@ import java.io.File
 object PlaybackDiagnostics {
 
     /** Идентификатор сборки: по нему видно, какая версия приложения дала журнал. */
-    const val BUILD_ID = "koda2-controller-fix-2026-12-02"
+    const val BUILD_ID = "koda2-notification-diag-2026-12-02"
 
     private const val TAG = "TempPlayer"
     private const val FILE_NAME = "playback_diag.txt"

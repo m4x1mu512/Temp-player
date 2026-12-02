@@ -216,6 +216,7 @@ class PlaybackService : MediaSessionService() {
 
             override fun play() {
                 Log.d(TAG, "play")
+                PlaybackDiagnostics.log("command: play")
                 resumeAfterTransientFocusLoss = false
                 requestSystemAudioFocus()
                 playbackManager.play()
@@ -223,6 +224,7 @@ class PlaybackService : MediaSessionService() {
 
             override fun pause() {
                 Log.d(TAG, "pause")
+                PlaybackDiagnostics.log("command: pause")
                 resumeAfterTransientFocusLoss = false
                 playbackManager.pause()
             }
@@ -398,6 +400,10 @@ class PlaybackService : MediaSessionService() {
                 if (sessionPlayer !== forwarder) {
                     sessionPlayer = forwarder
                     mediaSession?.setPlayer(forwarder)
+                    PlaybackDiagnostics.log(
+                        "session player swapped: track=" + playbackManager.currentTrack.value?.title +
+                            " raw=" + newActivePlayer.currentMediaItem?.mediaMetadata?.title
+                    )
                 }
             } catch (t: Throwable) {
                 Log.e(TAG, "Error updating player in mediaSession: ${t.message}")
@@ -498,11 +504,9 @@ class PlaybackService : MediaSessionService() {
                     "watch: systemFg=" + isServiceInForeground() +
                         " media3Fg=" + foregroundDecision +
                         " ongoing=" + runCatching { isPlaybackOngoing }.getOrDefault(false) +
-                        " controllers=" + session?.connectedControllers?.size +
-                        " state=" + session?.player?.playbackState +
-                        " pwr=" + session?.player?.playWhenReady +
-                        " timelineEmpty=" + session?.player?.currentTimeline?.isEmpty
+                        " ownController=" + ownControllerState
                 )
+                session?.let { PlaybackDiagnostics.log(sessionStateLine(it)) }
             }
         }
     }
@@ -544,6 +548,7 @@ class PlaybackService : MediaSessionService() {
                 "windows=${session.player.currentTimeline.windowCount}"
         )
         foregroundDecision = keepInForeground
+        PlaybackDiagnostics.log(sessionStateLine(session))
         PlaybackDiagnostics.log(
             "notification update: foreground=$keepInForeground content=$hasContent " +
                 "required=$startInForegroundRequired was=$alreadyInForeground " +
@@ -552,6 +557,35 @@ class PlaybackService : MediaSessionService() {
                 "windows=${session.player.currentTimeline.windowCount}"
         )
         super.onUpdateNotification(session, keepInForeground)
+    }
+
+    /**
+     * What the media session tells Media3 about the playback.
+     *
+     * The notification is built from these values: a notification with the wrong track, a
+     * stuck progress bar or no time at all means that the session reports something else
+     * than the player does. The line is written into the journal on every notification
+     * update, so an export shows both sides of it - what the session says and what the
+     * player behind it really is.
+     */
+    private fun sessionStateLine(session: MediaSession): String {
+        val player = session.player
+        val raw = playbackManager.activePlayer
+        val metadata = player.currentMediaItem?.mediaMetadata
+        return "session: state=" + player.playbackState +
+            " pwr=" + player.playWhenReady +
+            " pos=" + player.currentPosition +
+            " dur=" + player.duration +
+            " buffered=" + player.bufferedPosition +
+            " windows=" + player.currentTimeline.windowCount +
+            " title=" + metadata?.title +
+            " artist=" + metadata?.artist +
+            " art=" + metadata?.artworkUri +
+            " controllers=" + session.connectedControllers.size +
+            " | raw: state=" + raw?.playbackState +
+            " pos=" + raw?.currentPosition +
+            " dur=" + raw?.duration +
+            " title=" + raw?.currentMediaItem?.mediaMetadata?.title
     }
 
     private fun createNotificationChannel() {
