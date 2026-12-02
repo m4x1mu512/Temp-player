@@ -403,7 +403,7 @@ class PlaybackService : MediaSessionService() {
                 "required=$startInForegroundRequired was=$alreadyInForeground " +
                 "playerState=${session.player.playbackState} " +
                 "playWhenReady=${session.player.playWhenReady} " +
-                "items=${session.player.currentTimeline.itemCount}"
+                "windows=${session.player.currentTimeline.windowCount}"
         )
         foregroundDecision = keepInForeground
         PlaybackDiagnostics.log(
@@ -411,7 +411,7 @@ class PlaybackService : MediaSessionService() {
                 "required=$startInForegroundRequired was=$alreadyInForeground " +
                 "playerState=${session.player.playbackState} " +
                 "playWhenReady=${session.player.playWhenReady} " +
-                "items=${session.player.currentTimeline.itemCount}"
+                "windows=${session.player.currentTimeline.windowCount}"
         )
         super.onUpdateNotification(session, keepInForeground)
     }
