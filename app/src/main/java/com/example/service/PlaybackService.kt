@@ -81,6 +81,24 @@ class PlaybackService : MediaSessionService() {
     private var foregroundDecision: Boolean? = null
     private var ownController: MediaController? = null
 
+    /**
+     * The outcome of the connection of the own controller.
+     *
+     * Media3 watches a session only through a connected controller, so this says whether the
+     * session is watched at all. The failure keeps the stack trace: the connection is the one
+     * thing that decides whether the media notification exists, and a silent failure here is
+     * the difference between a player that survives the background and one that does not.
+     */
+    @Volatile
+    var ownControllerState: String = "not started"
+        private set
+
+    /** Whether the journal already watches the foreground state of the service. */
+    private var foregroundWatchStarted = false
+
+    /** Whether the connection of the own controller is still running. */
+    private var ownControllerConnecting = false
+
     private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
@@ -371,9 +389,8 @@ class PlaybackService : MediaSessionService() {
 
         // The session has to be watched by a controller. Media3 reads the state and the queue
         // of a session through a connected controller, and only a session that is watched that
-        // way gets a media notification and promotes the service to the foreground.
-        connectOwnController()
-        startForegroundWatch()
+        // way gets a media notification and promotes the service to the foreground. The
+        // connection is made when the service is started, see onStartCommand().
 
         playbackManager.onActivePlayerChanged = { newActivePlayer ->
             try {
@@ -413,6 +430,8 @@ class PlaybackService : MediaSessionService() {
      */
     private fun connectOwnController() {
         try {
+            ownControllerState = "connecting"
+            ownControllerConnecting = true
             val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
             val future = MediaController.Builder(this, token)
                 .setApplicationLooper(Looper.getMainLooper())
@@ -421,21 +440,25 @@ class PlaybackService : MediaSessionService() {
                 try {
                     val controller = future.get()
                     ownController = controller
+                    ownControllerConnecting = false
                     val connected = controller.isConnected
+                    ownControllerState = if (connected) "connected" else "not connected"
                     Log.d(TAG, "Own media controller connected: " + connected)
                     PlaybackDiagnostics.log("own controller connected: " + connected)
                 } catch (t: Throwable) {
+                    ownControllerConnecting = false
+                    ownControllerState = "failed: " + t.javaClass.simpleName + ": " + t.message +
+                        "\n" + Log.getStackTraceString(t)
                     Log.w(TAG, "Own media controller could not connect", t)
-                    PlaybackDiagnostics.log(
-                        "own controller failed: " + t.javaClass.simpleName + ": " + t.message
-                    )
+                    PlaybackDiagnostics.log("own controller failed: " + ownControllerState)
                 }
             }, Executor { it.run() })
         } catch (t: Throwable) {
+            ownControllerConnecting = false
+            ownControllerState = "failed: " + t.javaClass.simpleName + ": " + t.message +
+                "\n" + Log.getStackTraceString(t)
             Log.w(TAG, "Own media controller could not be created", t)
-            PlaybackDiagnostics.log(
-                "own controller creation failed: " + t.javaClass.simpleName + ": " + t.message
-            )
+            PlaybackDiagnostics.log("own controller creation failed: " + ownControllerState)
         }
     }
 
@@ -548,6 +571,18 @@ class PlaybackService : MediaSessionService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
+
+        // Media3 watches a session through its controllers, and only a watched session gets a
+        // media notification and a foreground service. The controller is connected here and not
+        // in onCreate(): the connection belongs to the running service, and a service that is
+        // only bound does not need it.
+        if (ownController == null && !ownControllerConnecting) {
+            connectOwnController()
+        }
+        if (!foregroundWatchStarted) {
+            foregroundWatchStarted = true
+            startForegroundWatch()
+        }
         return START_STICKY
     }
 
