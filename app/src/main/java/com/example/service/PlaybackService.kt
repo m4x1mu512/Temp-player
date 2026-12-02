@@ -305,8 +305,6 @@ class PlaybackService : MediaSessionService() {
                     .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
                     .add(Player.COMMAND_STOP)
                     .add(Player.COMMAND_PLAY_PAUSE)
-                    .add(Player.COMMAND_PLAY)
-                    .add(Player.COMMAND_PAUSE)
                     .build()
             }
 
@@ -321,9 +319,7 @@ class PlaybackService : MediaSessionService() {
                     Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
                     Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
                     Player.COMMAND_STOP,
-                    Player.COMMAND_PLAY_PAUSE,
-                    Player.COMMAND_PLAY,
-                    Player.COMMAND_PAUSE -> true
+                    Player.COMMAND_PLAY_PAUSE -> true
                     else -> super.isCommandAvailable(command)
                 }
             }
