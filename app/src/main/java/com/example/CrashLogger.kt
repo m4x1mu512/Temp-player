@@ -275,6 +275,7 @@ object CrashLogger {
         val crashLog = readCrashLog(context)
         val logcatLogs = getRecentLogcat()
         val systemLogs = getRecentSystemLogcat()
+        val playbackDiag = com.example.service.PlaybackDiagnostics.read()
 
         val reportContent = buildString {
             appendLine("=================================================================")
@@ -286,6 +287,7 @@ object CrashLogger {
             appendLine("Устройство: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.PRODUCT})")
             appendLine("Android OS: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
             appendLine("Архитектура: ${Build.SUPPORTED_ABIS.joinToString(", ")}")
+        appendLine("Сборка: ${com.example.service.PlaybackDiagnostics.BUILD_ID}")
             appendLine("Память процесса (heap): ${Runtime.getRuntime().totalMemory() / (1024 * 1024)} MB / ${Runtime.getRuntime().maxMemory() / (1024 * 1024)} MB")
             appendLine("=================================================================")
             appendLine()
@@ -303,6 +305,10 @@ object CrashLogger {
             appendLine()
             appendLine("---------- 3. ЛОГИ СИСТЕМЫ ПО СЕРВИСУ ВОСПРОИЗВЕДЕНИЯ ------------")
             appendLine(systemLogs)
+            appendLine("-----------------------------------------------------------------")
+            appendLine()
+            appendLine("------- 4. ЖУРНАЛ ВОСПРОИЗВЕДЕНИЯ (ПЕРЕЖИВАЕТ ПОЛОМКУ) ---------------")
+            appendLine(playbackDiag)
             appendLine("-----------------------------------------------------------------")
             appendLine("КОНЕЦ ОТЧЁТА")
         }

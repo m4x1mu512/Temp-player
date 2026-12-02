@@ -178,6 +178,7 @@ class PlaybackService : MediaSessionService() {
                         val corrected = sessionState(playbackState)
                         if (corrected != playbackState) {
                             Log.d(TAG, "Session state corrected: $playbackState -> $corrected")
+                            PlaybackDiagnostics.log("session state corrected: $playbackState -> $corrected")
                         }
                         listener.onPlaybackStateChanged(corrected)
                     }
@@ -278,6 +279,7 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         Log.d(TAG, "PlaybackService onCreate")
+        PlaybackDiagnostics.log("service created")
 
         playbackManager = PlaybackManager.getInstance(this)
         audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -307,6 +309,7 @@ class PlaybackService : MediaSessionService() {
         setListener(object : MediaSessionService.Listener {
             override fun onForegroundServiceStartNotAllowedException() {
                 Log.e(TAG, "Android refused to promote PlaybackService to foreground; background playback may be stopped")
+                PlaybackDiagnostics.log("Android refused to promote the service to the foreground")
             }
         })
 
@@ -400,6 +403,13 @@ class PlaybackService : MediaSessionService() {
                 "items=${session.player.currentTimeline.itemCount}"
         )
         foregroundDecision = keepInForeground
+        PlaybackDiagnostics.log(
+            "notification update: foreground=$keepInForeground content=$hasContent " +
+                "required=$startInForegroundRequired was=$alreadyInForeground " +
+                "playerState=${session.player.playbackState} " +
+                "playWhenReady=${session.player.playWhenReady} " +
+                "items=${session.player.currentTimeline.itemCount}"
+        )
         super.onUpdateNotification(session, keepInForeground)
     }
 
@@ -433,9 +443,15 @@ class PlaybackService : MediaSessionService() {
         // playback even though the session was still alive and the service was foreground.
         super.onTaskRemoved(rootIntent)
         Log.d(TAG, "onTaskRemoved")
+        PlaybackDiagnostics.log("task removed (swiped away)")
     }
 
     override fun onDestroy() {
+        PlaybackDiagnostics.log(
+            "service destroyed: foreground=$foregroundDecision " +
+                "playerState=${playbackManager.activePlayer?.playbackState} " +
+                "playing=${playbackManager.isPlaying.value}"
+        )
         Log.d(
             TAG,
             "onDestroy: foreground=$foregroundDecision " +
