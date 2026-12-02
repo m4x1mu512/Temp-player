@@ -203,24 +203,6 @@ class PlaybackService : MediaSessionService() {
                 return sessionState(super.getPlaybackState())
             }
 
-            /**
-             * Media3 reads the session state from the player's events, not from a query, so
-             * the idle state has to be corrected where it is delivered. Every listener of the
-             * session player gets the corrected state instead of the raw idle one.
-             */
-            override fun addListener(listener: Player.Listener) {
-                super.addListener(object : Player.Listener by listener {
-                    override fun onPlaybackStateChanged(playbackState: Int) {
-                        val corrected = sessionState(playbackState)
-                        if (corrected != playbackState) {
-                            Log.d(TAG, "Session state corrected: $playbackState -> $corrected")
-                            PlaybackDiagnostics.log("session state corrected: $playbackState -> $corrected")
-                        }
-                        listener.onPlaybackStateChanged(corrected)
-                    }
-                })
-            }
-
             override fun play() {
                 Log.d(TAG, "play")
                 PlaybackDiagnostics.log("command: play")
@@ -286,29 +268,22 @@ class PlaybackService : MediaSessionService() {
             // PlaybackManager can switch the active instance during crossfade. Always expose
             // the manager's current player state so MediaController never caches the outgoing
             // player's position or playWhenReady value after a hand-off.
-            override fun getPlayWhenReady(): Boolean {
-                return playbackManager.activePlayer?.playWhenReady
-                    ?: playbackManager.isPlaying.value
-            }
+            // This ForwardingPlayer is permanently bound to one ExoPlayer instance.
+            // Read state from that same instance: mixing values from PlaybackManager.activePlayer
+            // with events emitted by the wrapped player can desynchronise MediaSession's
+            // PlayerInfo and leave MediaController with stale playWhenReady/position values.
+            // When crossfade changes the active player, onActivePlayerChanged swaps the
+            // complete forwarding player through MediaSession.setPlayer().
+            override fun getPlayWhenReady(): Boolean = super.getPlayWhenReady()
 
-            override fun isPlaying(): Boolean {
-                return playbackManager.activePlayer?.isPlaying
-                    ?: playbackManager.isPlaying.value
-            }
+            override fun isPlaying(): Boolean = super.isPlaying
 
-            override fun getCurrentPosition(): Long {
-                return playbackManager.activePlayer?.currentPosition
-                    ?: playbackManager.playbackPosition.value
-            }
+            override fun getCurrentPosition(): Long = super.getCurrentPosition()
 
-            override fun getBufferedPosition(): Long {
-                return playbackManager.activePlayer?.bufferedPosition
-                    ?: super.getBufferedPosition()
-            }
+            override fun getBufferedPosition(): Long = super.getBufferedPosition()
 
             override fun isCurrentMediaItemSeekable(): Boolean {
-                val active = playbackManager.activePlayer
-                return active?.isCurrentMediaItemSeekable == true || getDuration() > 0L
+                return super.isCurrentMediaItemSeekable || getDuration() > 0L
             }
 
             override fun getAvailableCommands(): Player.Commands {
