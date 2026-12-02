@@ -116,6 +116,8 @@ class PlaybackManager private constructor(private val context: Context) {
 
     var onActivePlayerChanged: ((ExoPlayer) -> Unit)? = null
     var onRequestAudioFocus: (() -> Unit)? = null
+    var onUserPlaybackPauseRequested: (() -> Unit)? = null
+    var onUserPlaybackStartRequested: (() -> Unit)? = null
 
     val visualizerController = AudioVisualizerController(serviceScope).apply {
         frameDelayMs = com.example.ui.util.DevicePerformanceHelper.getVisualizerDelayMs(context)
@@ -864,6 +866,7 @@ class PlaybackManager private constructor(private val context: Context) {
 
     fun play() {
         Log.d("TempPlayer", "play")
+        onUserPlaybackStartRequested?.invoke()
         onRequestAudioFocus?.invoke()
         val player = activePlayer
         val track = _currentTrack.value
@@ -899,7 +902,16 @@ class PlaybackManager private constructor(private val context: Context) {
     }
 
     fun pause() {
-        Log.d("TempPlayer", "pause")
+        onUserPlaybackPauseRequested?.invoke()
+        pauseForAudioFocus()
+    }
+
+    /**
+     * Pauses both crossfade players without treating a system audio-focus interruption as
+     * an explicit user pause. PlaybackService may resume after AUDIOFOCUS_GAIN when appropriate.
+     */
+    fun pauseForAudioFocus() {
+        Log.d("TempPlayer", "pauseForAudioFocus")
         crossfadeController.cancelCrossfade()
         activePlayer?.pause()
         secondaryPlayer?.pause()
