@@ -26,6 +26,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import com.example.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -542,18 +543,12 @@ class PlaybackService : MediaSessionService() {
      * playback - the service survives and the resume-on-focus-gain path can still run.
      */
     @OptIn(UnstableApi::class)
-    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+    override fun onUpdateNotificationAsync(
+        session: MediaSession,
+        startInForegroundRequired: Boolean
+    ): ListenableFuture<Void?> {
         val hasContent = !session.player.currentTimeline.isEmpty
         val alreadyInForeground = isPlaybackOngoing
-        // Media3 asks for the foreground only when its own view of the session says that the
-        // player is playing. That view is fed by the events of the player and can lag behind
-        // the app: the journal of a real session showed "required=false" while the track was
-        // playing, and the service stayed a background service that the system stops about a
-        // minute into the playback.
-        //
-        // The app knows better than that view: it decides itself when the playback runs. The
-        // request goes out at the moment the playback starts, while the app is in the
-        // foreground - a request from the background is refused by Android 12 and later.
         val playing = playbackManager.isPlaying.value
         val keepInForeground = shouldKeepPlaybackServiceInForeground(
             hasContent = hasContent,
@@ -561,10 +556,11 @@ class PlaybackService : MediaSessionService() {
             alreadyInForeground = alreadyInForeground,
             appIsPlaying = playing
         )
+
         Log.d(
             TAG,
             "Notification update: foreground=$keepInForeground content=$hasContent " +
-                "required=$startInForegroundRequired was=$alreadyInForeground " +
+                "required=$startInForegroundRequired playing=$playing was=$alreadyInForeground " +
                 "playerState=${session.player.playbackState} " +
                 "playWhenReady=${session.player.playWhenReady} " +
                 "windows=${session.player.currentTimeline.windowCount}"
@@ -578,7 +574,12 @@ class PlaybackService : MediaSessionService() {
                 "playWhenReady=${session.player.playWhenReady} " +
                 "windows=${session.player.currentTimeline.windowCount}"
         )
-        super.onUpdateNotification(session, keepInForeground)
+
+        // Pass the foreground decision to Media3's notification manager itself.
+        // Calling super.onUpdateNotification(session, keepInForeground) is insufficient:
+        // that overload delegates to the legacy callback and ignores the boolean. The
+        // manager would still receive the original startInForegroundRequired=false.
+        return super.onUpdateNotificationAsync(session, keepInForeground)
     }
 
     /**
