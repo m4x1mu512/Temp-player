@@ -333,11 +333,33 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        // The notification provider is set before the session is added. Media3 creates its
+        // notification manager with the provider, and the manager is the one that watches the
+        // sessions of this service.
+        setMediaNotificationProvider(
+            DefaultMediaNotificationProvider.Builder(this)
+                .setChannelId(NOTIFICATION_CHANNEL_ID)
+                .build()
+        )
+
         val initialForwarder = forwarderFor(p1)
         sessionPlayer = initialForwarder
-        mediaSession = MediaSession.Builder(this, initialForwarder)
+        val session = MediaSession.Builder(this, initialForwarder)
             .setSessionActivity(sessionActivityPendingIntent)
             .build()
+        mediaSession = session
+
+        // The session has to be registered with the service.
+        //
+        // Media3 watches only the sessions that were added to it: that is what creates the
+        // media notification and what promotes the service to the foreground. A session that
+        // is only built and kept in a field is invisible to Media3, so no notification was
+        // ever posted, the service stayed an ordinary background service, and Android stopped
+        // it about a minute after the playback started - the music stopped with it.
+        addSession(session)
+        val registered = isSessionAdded(session)
+        Log.d(TAG, "Media session added to the service: id=" + session.id + " registered=" + registered)
+        PlaybackDiagnostics.log("media session added: id=" + session.id + " registered=" + registered)
 
         playbackManager.onActivePlayerChanged = { newActivePlayer ->
             try {
@@ -350,12 +372,6 @@ class PlaybackService : MediaSessionService() {
                 Log.e(TAG, "Error updating player in mediaSession: ${t.message}")
             }
         }
-
-        setMediaNotificationProvider(
-            DefaultMediaNotificationProvider.Builder(this)
-                .setChannelId(NOTIFICATION_CHANNEL_ID)
-                .build()
-        )
 
         // Restore last track and queue if available and no current track in PlaybackManager
         if (playbackManager.currentTrack.value == null) {
@@ -450,16 +466,21 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        // Read before the session is released: the registration tells whether Media3 ever
+        // watched this session, and without it there was never a notification.
+        val sessionRegistered = mediaSession?.let { isSessionAdded(it) } ?: false
         PlaybackDiagnostics.log(
             "service destroyed: foreground=$foregroundDecision " +
                 "playerState=${playbackManager.activePlayer?.playbackState} " +
-                "playing=${playbackManager.isPlaying.value}"
+                "playing=${playbackManager.isPlaying.value} " +
+                "sessionRegistered=$sessionRegistered"
         )
         Log.d(
             TAG,
             "onDestroy: foreground=$foregroundDecision " +
                 "playerState=${playbackManager.activePlayer?.playbackState} " +
                 "playing=${playbackManager.isPlaying.value} " +
+                "sessionRegistered=$sessionRegistered " +
                 "track=${playbackManager.currentTrack.value?.title}"
         )
         try {
