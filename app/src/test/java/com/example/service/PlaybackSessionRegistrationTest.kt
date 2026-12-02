@@ -66,6 +66,17 @@ class PlaybackSessionRegistrationTest {
     }
 
     @Test
+    fun `the service connects a controller to its own session`() {
+        val source = serviceSource()
+        assertTrue(
+            "PlaybackService has to connect a MediaController to its own session: Media3 " +
+                "watches a session through a connected controller, and only a watched session " +
+                "gets a media notification and a foreground service",
+            "MediaController.Builder(this" in source
+        )
+    }
+
+    @Test
     fun `the media button receiver is declared`() {
         assertTrue(
             "the manifest has to declare androidx.media3.session.MediaButtonReceiver: " +

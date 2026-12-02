@@ -1,9 +1,11 @@
 package com.example.service
 
+import android.app.ActivityManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -11,6 +13,7 @@ import android.media.AudioAttributes as AndroidAudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
+import android.os.Looper
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -19,16 +22,20 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionToken
 import com.example.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.IdentityHashMap
+import java.util.concurrent.Executor
 
 /**
  * Decides whether the playback service has to stay in the foreground.
@@ -72,6 +79,7 @@ class PlaybackService : MediaSessionService() {
     private val sessionPlayers = IdentityHashMap<ExoPlayer, ForwardingPlayer>()
     private var sessionPlayer: ForwardingPlayer? = null
     private var foregroundDecision: Boolean? = null
+    private var ownController: MediaController? = null
 
     private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
@@ -361,6 +369,12 @@ class PlaybackService : MediaSessionService() {
         Log.d(TAG, "Media session added to the service: id=" + session.id + " registered=" + registered)
         PlaybackDiagnostics.log("media session added: id=" + session.id + " registered=" + registered)
 
+        // The session has to be watched by a controller. Media3 reads the state and the queue
+        // of a session through a connected controller, and only a session that is watched that
+        // way gets a media notification and promotes the service to the foreground.
+        connectOwnController()
+        startForegroundWatch()
+
         playbackManager.onActivePlayerChanged = { newActivePlayer ->
             try {
                 val forwarder = forwarderFor(newActivePlayer)
@@ -381,6 +395,91 @@ class PlaybackService : MediaSessionService() {
                 } catch (e: Exception) {
                     e.printStackTrace()
                 }
+            }
+        }
+    }
+
+    /**
+     * Connects a controller to this service's own session.
+     *
+     * Media3 watches the sessions of a service through their controllers: the notification
+     * manager of the service asks the controller for the state and the queue of the session,
+     * and only then does it create the media notification and promote the service to the
+     * foreground. A session that was only added to the service stays invisible to that part
+     * of Media3, and the service stays an ordinary background service that Android stops.
+     *
+     * The reference player (InterTune) is built the same way: the connection of its player is
+     * a MediaController of the app's own service.
+     */
+    private fun connectOwnController() {
+        try {
+            val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
+            val future = MediaController.Builder(this, token)
+                .setApplicationLooper(Looper.getMainLooper())
+                .buildAsync()
+            future.addListener({
+                try {
+                    val controller = future.get()
+                    ownController = controller
+                    val connected = controller.isConnected
+                    Log.d(TAG, "Own media controller connected: " + connected)
+                    PlaybackDiagnostics.log("own controller connected: " + connected)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Own media controller could not connect", t)
+                    PlaybackDiagnostics.log(
+                        "own controller failed: " + t.javaClass.simpleName + ": " + t.message
+                    )
+                }
+            }, Executor { it.run() })
+        } catch (t: Throwable) {
+            Log.w(TAG, "Own media controller could not be created", t)
+            PlaybackDiagnostics.log(
+                "own controller creation failed: " + t.javaClass.simpleName + ": " + t.message
+            )
+        }
+    }
+
+    /**
+     * Whether Android lists this service in the foreground right now.
+     *
+     * Since Android 8 the list of running services shows the services of the app itself and
+     * of no other app, which is exactly what is needed here: it is the system's own answer
+     * to the question whether the playback is protected from being stopped.
+     */
+    @Suppress("DEPRECATION")
+    private fun isServiceInForeground(): Boolean? {
+        return try {
+            val manager = getSystemService(ActivityManager::class.java)
+            manager?.getRunningServices(Int.MAX_VALUE)
+                ?.firstOrNull { it.service == ComponentName(this, PlaybackService::class.java) }
+                ?.foreground
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
+    /**
+     * Writes the state of the foreground service into the journal every few seconds.
+     *
+     * The journal has to show what Android thinks of the service: whether it is in the
+     * foreground, whether Media3 holds it there, and how many controllers watch the session.
+     * Those three numbers tell apart the reasons why the playback can end.
+     */
+    @OptIn(UnstableApi::class)
+    private fun startForegroundWatch() {
+        serviceScope.launch {
+            while (true) {
+                delay(10_000)
+                val session = mediaSession
+                PlaybackDiagnostics.log(
+                    "watch: systemFg=" + isServiceInForeground() +
+                        " media3Fg=" + foregroundDecision +
+                        " ongoing=" + runCatching { isPlaybackOngoing }.getOrDefault(false) +
+                        " controllers=" + session?.connectedControllers?.size +
+                        " state=" + session?.player?.playbackState +
+                        " pwr=" + session?.player?.playWhenReady +
+                        " timelineEmpty=" + session?.player?.currentTimeline?.isEmpty
+                )
             }
         }
     }
@@ -495,6 +594,12 @@ class PlaybackService : MediaSessionService() {
         playbackManager.onUserPlaybackStartRequested = null
         playbackManager.onActivePlayerChanged = null
         serviceScope.cancel()
+        try {
+            ownController?.release()
+        } catch (t: Throwable) {
+            Log.w(TAG, "Could not release the own media controller: " + t.message)
+        }
+        ownController = null
         mediaSession?.run {
             release()
             mediaSession = null
