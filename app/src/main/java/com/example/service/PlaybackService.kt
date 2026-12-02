@@ -282,12 +282,22 @@ class PlaybackService : MediaSessionService() {
                 return playbackManager.duration.value.takeIf { it > 0L } ?: C.TIME_UNSET
             }
 
+            // Expose the live position and buffer of the active ExoPlayer explicitly.
+            // System media controls use these values together with the seek commands below
+            // to render and update the progress bar.
+            override fun getCurrentPosition(): Long = super.getCurrentPosition()
+
+            override fun getBufferedPosition(): Long = super.getBufferedPosition()
+
             override fun isCurrentMediaItemSeekable(): Boolean {
-                return super.isCurrentMediaItemSeekable() || playbackManager.duration.value > 0L
+                return super.isCurrentMediaItemSeekable() || getDuration() > 0L
             }
 
             override fun getAvailableCommands(): Player.Commands {
                 return super.getAvailableCommands().buildUpon()
+                    .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
+                    .add(Player.COMMAND_GET_TIMELINE)
+                    .add(Player.COMMAND_GET_METADATA)
                     .add(Player.COMMAND_SEEK_TO_NEXT)
                     .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
                     .add(Player.COMMAND_SEEK_TO_PREVIOUS)
@@ -295,18 +305,25 @@ class PlaybackService : MediaSessionService() {
                     .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
                     .add(Player.COMMAND_STOP)
                     .add(Player.COMMAND_PLAY_PAUSE)
+                    .add(Player.COMMAND_PLAY)
+                    .add(Player.COMMAND_PAUSE)
                     .build()
             }
 
             override fun isCommandAvailable(command: Int): Boolean {
                 return when (command) {
+                    Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
+                    Player.COMMAND_GET_TIMELINE,
+                    Player.COMMAND_GET_METADATA,
                     Player.COMMAND_SEEK_TO_NEXT,
                     Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
                     Player.COMMAND_SEEK_TO_PREVIOUS,
                     Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
                     Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
                     Player.COMMAND_STOP,
-                    Player.COMMAND_PLAY_PAUSE -> true
+                    Player.COMMAND_PLAY_PAUSE,
+                    Player.COMMAND_PLAY,
+                    Player.COMMAND_PAUSE -> true
                     else -> super.isCommandAvailable(command)
                 }
             }
