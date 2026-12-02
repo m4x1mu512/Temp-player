@@ -68,6 +68,7 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import com.example.TrackMoveLogger
+import com.example.service.PlaybackDiagnostics
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -185,6 +186,27 @@ fun SettingsScreen(
                     Toast.makeText(
                         context,
                         if (exported) "Логи перемещения сохранены" else "Не удалось сохранить логи",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
+    val playbackDiagnosticsExporter = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            exportScope.launch(Dispatchers.IO) {
+                val exported = runCatching {
+                    context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
+                        it.write(PlaybackDiagnostics.read())
+                    } ?: error("Не удалось открыть файл")
+                }.isSuccess
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(
+                        context,
+                        if (exported) "Журнал воспроизведения сохранён" else "Не удалось сохранить журнал",
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -1047,6 +1069,13 @@ fun SettingsScreen(
                         subtitle = "Сохранить файл app_logs.txt для выявления багов и падений",
                         onClick = { CrashLogger.exportLogs(context) },
                         testTag = "settings_export_logs_button"
+                    )
+                    SettingsActionItem(
+                        icon = Icons.Default.Description,
+                        title = "Выгрузить журнал фонового воспроизведения",
+                        subtitle = "Состояние MediaSession, уведомления и foreground-сервиса",
+                        onClick = { playbackDiagnosticsExporter.launch("playback_diag.txt") },
+                        testTag = "settings_export_playback_diagnostics"
                     )
                     SettingsActionItem(
                         icon = Icons.Default.RestartAlt,
