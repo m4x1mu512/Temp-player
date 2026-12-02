@@ -26,7 +26,6 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionToken
-import com.google.common.util.concurrent.ListenableFuture
 import com.example.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -543,10 +542,10 @@ class PlaybackService : MediaSessionService() {
      * playback - the service survives and the resume-on-focus-gain path can still run.
      */
     @OptIn(UnstableApi::class)
-    override fun onUpdateNotificationAsync(
+    override fun onUpdateNotification(
         session: MediaSession,
         startInForegroundRequired: Boolean
-    ): ListenableFuture<Void?> {
+    ) {
         val hasContent = !session.player.currentTimeline.isEmpty
         val alreadyInForeground = isPlaybackOngoing
         val playing = playbackManager.isPlaying.value
@@ -575,11 +574,8 @@ class PlaybackService : MediaSessionService() {
                 "windows=${session.player.currentTimeline.windowCount}"
         )
 
-        // Pass the foreground decision to Media3's notification manager itself.
-        // Calling super.onUpdateNotification(session, keepInForeground) is insufficient:
-        // that overload delegates to the legacy callback and ignores the boolean. The
-        // manager would still receive the original startInForegroundRequired=false.
-        return super.onUpdateNotificationAsync(session, keepInForeground)
+        // Media3 1.5.1 applies this foreground decision in its notification manager.
+        super.onUpdateNotification(session, keepInForeground)
     }
 
     /**
