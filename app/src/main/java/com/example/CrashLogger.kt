@@ -27,7 +27,8 @@ object CrashLogger {
     private const val TAG = "CrashLogger"
     private const val CRASH_LOG_FILE_NAME = "crash.log"
     private const val FULL_EXPORT_LOG_FILE_NAME = "app_logs.txt"
-    private const val LOGCAT_TIMEOUT_MS = 10_000L
+    private const val LOGCAT_TIMEOUT_MS = 20_000L
+    private const val MAX_LOGCAT_LINES = 8000
 
     private var defaultHandler: Thread.UncaughtExceptionHandler? = null
     private var isInitialized = false
@@ -165,29 +166,32 @@ object CrashLogger {
     }
 
     /**
-     * Считывает последние строки из logcat для текущего процесса.
-     * Имеет таймаут: зависание logcat без него вызывало ANR.
+     * Считывает дамп logcat и оставляет только те строки, которые принимает фильтр.
+     *
+     * Чтение идёт в отдельном потоке, а процесс убивается по таймауту: зависание logcat
+     * без него вызывало ANR.
      */
-    private fun getRecentLogcat(): String {
+    private fun dumpLogcat(args: Array<String>, filter: (String) -> Boolean): String {
         var process: Process? = null
         var readerThread: Thread? = null
         val log = StringBuilder()
         val readFailure = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
 
         return try {
-            val pid = android.os.Process.myPid()
-            val runningProcess = Runtime.getRuntime().exec(
-                arrayOf("logcat", "-d", "-v", "time", "--pid=$pid")
-            )
+            val runningProcess = Runtime.getRuntime().exec(args)
             process = runningProcess
             runningProcess.errorStream.close()
             readerThread = Thread({
                 try {
                     BufferedReader(InputStreamReader(runningProcess.inputStream)).use { reader ->
                         var count = 0
-                        while (count < 1500) {
+                        // Во время воспроизведения процесс забивается логами MediaCodec,
+                        // поэтому короткое окно вытесняло нужные строки из выгрузки.
+                        while (count < MAX_LOGCAT_LINES) {
                             val line = reader.readLine() ?: break
-                            synchronized(log) { log.appendLine(line) }
+                            if (filter(line)) {
+                                synchronized(log) { log.appendLine(line) }
+                            }
                             count++
                         }
                     }
@@ -226,6 +230,43 @@ object CrashLogger {
     }
 
     /**
+     * Считывает последние строки из logcat для текущего процесса.
+     * Имеет таймаут: зависание logcat без него вызывало ANR.
+     */
+    private fun getRecentLogcat(): String {
+        val pid = android.os.Process.myPid()
+        return dumpLogcat(arrayOf("logcat", "-d", "-v", "time", "--pid=$pid")) { true }
+    }
+
+    /**
+     * Системные логи, которые объясняют, почему был остановлен сервис воспроизведения.
+     *
+     * Логи самого процесса приложения их не содержат: система пишет причину остановки
+     * сервиса (kill, заморозка приложения, отказ в foreground) от себя, от system uid.
+     */
+    private fun getRecentSystemLogcat(): String {
+        val keywords = listOf(
+            "PlaybackService",
+            "MediaSession",
+            "mediaPlayback",
+            "ForegroundService",
+            "foreground service",
+            "ServiceRecord",
+            "ActivityManager",
+            "ActivityTaskManager",
+            "PowerManager",
+            "Killing",
+            "ANR in",
+            "app_freeze",
+            "Frozen",
+            "SmartPower"
+        )
+        return dumpLogcat(arrayOf("logcat", "-d", "-v", "time", "-t", "4000")) { line ->
+            keywords.any { line.contains(it, ignoreCase = true) }
+        }
+    }
+
+    /**
      * Generates the full diagnostic report file. Called from the background in [exportLogs].
      */
     private fun generateFullLogReport(context: Context): File {
@@ -233,6 +274,8 @@ object CrashLogger {
         val timestamp = DateTimeFormatter.ISO_INSTANT.format(Instant.now())
         val crashLog = readCrashLog(context)
         val logcatLogs = getRecentLogcat()
+        val systemLogs = getRecentSystemLogcat()
+        val playbackDiag = com.example.service.PlaybackDiagnostics.read()
 
         val reportContent = buildString {
             appendLine("=================================================================")
@@ -244,6 +287,7 @@ object CrashLogger {
             appendLine("Устройство: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.PRODUCT})")
             appendLine("Android OS: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
             appendLine("Архитектура: ${Build.SUPPORTED_ABIS.joinToString(", ")}")
+        appendLine("Сборка: ${com.example.service.PlaybackDiagnostics.BUILD_ID}")
             appendLine("Память процесса (heap): ${Runtime.getRuntime().totalMemory() / (1024 * 1024)} MB / ${Runtime.getRuntime().maxMemory() / (1024 * 1024)} MB")
             appendLine("=================================================================")
             appendLine()
@@ -257,6 +301,14 @@ object CrashLogger {
             appendLine()
             appendLine("----------------- 2. СИСТЕМНЫЕ ЛОГИ (LOGCAT) --------------------")
             appendLine(logcatLogs)
+            appendLine("-----------------------------------------------------------------")
+            appendLine()
+            appendLine("---------- 3. ЛОГИ СИСТЕМЫ ПО СЕРВИСУ ВОСПРОИЗВЕДЕНИЯ ------------")
+            appendLine(systemLogs)
+            appendLine("-----------------------------------------------------------------")
+            appendLine()
+            appendLine("------- 4. ЖУРНАЛ ВОСПРОИЗВЕДЕНИЯ (ПЕРЕЖИВАЕТ ПОЛОМКУ) ---------------")
+            appendLine(playbackDiag)
             appendLine("-----------------------------------------------------------------")
             appendLine("КОНЕЦ ОТЧЁТА")
         }

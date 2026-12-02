@@ -28,6 +28,30 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.util.IdentityHashMap
+
+/**
+ * Decides whether the playback service has to stay in the foreground.
+ *
+ * Media3 demotes a MediaSessionService to a plain background service as soon as the
+ * session's player is not playing any more. A playback service that lost its foreground
+ * state is a background service, and the system stops those shortly after the app goes to
+ * the background: the playback ends and the media notification disappears with it.
+ *
+ * A transient audio-focus interruption (a system sound, a messenger notification, another
+ * app) pauses the player for a moment, and that alone is enough to lose the foreground
+ * state - and with it the whole playback. The service therefore stays in the foreground as
+ * long as the session still has content.
+ *
+ * The foreground state is only kept when it is already held, so no new background
+ * foreground-service start is triggered on Android 12+, where the system refuses to
+ * promote a service of a backgrounded app.
+ */
+internal fun shouldKeepPlaybackServiceInForeground(
+    hasContent: Boolean,
+    startInForegroundRequired: Boolean,
+    alreadyInForeground: Boolean
+): Boolean = hasContent && (startInForegroundRequired || alreadyInForeground)
 
 class PlaybackService : MediaSessionService() {
 
@@ -40,6 +64,14 @@ class PlaybackService : MediaSessionService() {
     private var audioManager: AudioManager? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     private var resumeAfterTransientFocusLoss = false
+
+    // One forwarding wrapper per ExoPlayer instance. The wrapper used to be recreated on
+    // every play: the old one stayed registered as a listener on the ExoPlayer (it was
+    // never removed), and Media3 swapped the session's player even when the underlying
+    // player had not changed at all.
+    private val sessionPlayers = IdentityHashMap<ExoPlayer, ForwardingPlayer>()
+    private var sessionPlayer: ForwardingPlayer? = null
+    private var foregroundDecision: Boolean? = null
 
     private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
@@ -115,6 +147,44 @@ class PlaybackService : MediaSessionService() {
 
     private fun createForwardingPlayer(player: Player): ForwardingPlayer {
         return object : ForwardingPlayer(player) {
+
+            /**
+             * The state the media session has to see. The ExoPlayer is idle between two
+             * items - setMediaItem() resets it and it stays idle until prepare() has
+             * finished. Media3 reads that as "the session has nothing to play" and cancels
+             * the media notification, which also drops the foreground service. While the app
+             * is still playing, ready is reported instead.
+             */
+            private fun sessionState(rawState: Int): Int {
+                return sessionPlaybackState(
+                    playerState = rawState,
+                    hasPlayerError = getPlayerError() != null,
+                    isPlaying = playbackManager.isPlaying.value
+                )
+            }
+
+            override fun getPlaybackState(): Int {
+                return sessionState(super.getPlaybackState())
+            }
+
+            /**
+             * Media3 reads the session state from the player's events, not from a query, so
+             * the idle state has to be corrected where it is delivered. Every listener of the
+             * session player gets the corrected state instead of the raw idle one.
+             */
+            override fun addListener(listener: Player.Listener) {
+                super.addListener(object : Player.Listener by listener {
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        val corrected = sessionState(playbackState)
+                        if (corrected != playbackState) {
+                            Log.d(TAG, "Session state corrected: $playbackState -> $corrected")
+                            PlaybackDiagnostics.log("session state corrected: $playbackState -> $corrected")
+                        }
+                        listener.onPlaybackStateChanged(corrected)
+                    }
+                })
+            }
+
             override fun play() {
                 Log.d(TAG, "play")
                 resumeAfterTransientFocusLoss = false
@@ -209,6 +279,7 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         Log.d(TAG, "PlaybackService onCreate")
+        PlaybackDiagnostics.log("service created")
 
         playbackManager = PlaybackManager.getInstance(this)
         audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -238,6 +309,7 @@ class PlaybackService : MediaSessionService() {
         setListener(object : MediaSessionService.Listener {
             override fun onForegroundServiceStartNotAllowedException() {
                 Log.e(TAG, "Android refused to promote PlaybackService to foreground; background playback may be stopped")
+                PlaybackDiagnostics.log("Android refused to promote the service to the foreground")
             }
         })
 
@@ -258,15 +330,18 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        mediaSession = MediaSession.Builder(this, createForwardingPlayer(p1))
+        val initialForwarder = forwarderFor(p1)
+        sessionPlayer = initialForwarder
+        mediaSession = MediaSession.Builder(this, initialForwarder)
             .setSessionActivity(sessionActivityPendingIntent)
             .build()
 
         playbackManager.onActivePlayerChanged = { newActivePlayer ->
             try {
-                val currentForwarding = mediaSession?.player as? ForwardingPlayer
-                if (currentForwarding?.wrappedPlayer !== newActivePlayer) {
-                    mediaSession?.setPlayer(createForwardingPlayer(newActivePlayer))
+                val forwarder = forwarderFor(newActivePlayer)
+                if (sessionPlayer !== forwarder) {
+                    sessionPlayer = forwarder
+                    mediaSession?.setPlayer(forwarder)
                 }
             } catch (t: Throwable) {
                 Log.e(TAG, "Error updating player in mediaSession: ${t.message}")
@@ -289,6 +364,53 @@ class PlaybackService : MediaSessionService() {
                 }
             }
         }
+    }
+
+    /**
+     * Returns the forwarding wrapper for a player, creating it once per player instance.
+     */
+    private fun forwarderFor(player: ExoPlayer): ForwardingPlayer {
+        sessionPlayers[player]?.let { return it }
+        val forwarder = createForwardingPlayer(player)
+        sessionPlayers[player] = forwarder
+        return forwarder
+    }
+
+    /**
+     * Keeps the playback service in the foreground while the media session has content.
+     *
+     * Media3 stops the foreground service as soon as the session's player is paused. For a
+     * music player that is fatal: the service becomes a background service, the system stops
+     * it shortly afterwards, and playback and the media notification die with it. Keeping the
+     * foreground state means that a transient audio-focus interruption no longer ends the
+     * playback - the service survives and the resume-on-focus-gain path can still run.
+     */
+    @OptIn(UnstableApi::class)
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        val hasContent = !session.player.currentTimeline.isEmpty
+        val alreadyInForeground = isPlaybackOngoing
+        val keepInForeground = shouldKeepPlaybackServiceInForeground(
+            hasContent = hasContent,
+            startInForegroundRequired = startInForegroundRequired,
+            alreadyInForeground = alreadyInForeground
+        )
+        Log.d(
+            TAG,
+            "Notification update: foreground=$keepInForeground content=$hasContent " +
+                "required=$startInForegroundRequired was=$alreadyInForeground " +
+                "playerState=${session.player.playbackState} " +
+                "playWhenReady=${session.player.playWhenReady} " +
+                "items=${session.player.currentTimeline.itemCount}"
+        )
+        foregroundDecision = keepInForeground
+        PlaybackDiagnostics.log(
+            "notification update: foreground=$keepInForeground content=$hasContent " +
+                "required=$startInForegroundRequired was=$alreadyInForeground " +
+                "playerState=${session.player.playbackState} " +
+                "playWhenReady=${session.player.playWhenReady} " +
+                "items=${session.player.currentTimeline.itemCount}"
+        )
+        super.onUpdateNotification(session, keepInForeground)
     }
 
     private fun createNotificationChannel() {
@@ -316,16 +438,27 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        // Media3's default stops the service only when it is not in the foreground. The
+        // previous override stopped it whenever the player was paused, which killed the
+        // playback even though the session was still alive and the service was foreground.
         super.onTaskRemoved(rootIntent)
         Log.d(TAG, "onTaskRemoved")
-        val active = playbackManager.activePlayer
-        if (active == null || (!active.playWhenReady && !active.isPlaying)) {
-            stopSelf()
-        }
+        PlaybackDiagnostics.log("task removed (swiped away)")
     }
 
     override fun onDestroy() {
-        Log.d(TAG, "onDestroy")
+        PlaybackDiagnostics.log(
+            "service destroyed: foreground=$foregroundDecision " +
+                "playerState=${playbackManager.activePlayer?.playbackState} " +
+                "playing=${playbackManager.isPlaying.value}"
+        )
+        Log.d(
+            TAG,
+            "onDestroy: foreground=$foregroundDecision " +
+                "playerState=${playbackManager.activePlayer?.playbackState} " +
+                "playing=${playbackManager.isPlaying.value} " +
+                "track=${playbackManager.currentTrack.value?.title}"
+        )
         try {
             unregisterReceiver(noisyReceiver)
         } catch (_: Exception) {}
@@ -342,6 +475,8 @@ class PlaybackService : MediaSessionService() {
             release()
             mediaSession = null
         }
+        sessionPlayer = null
+        sessionPlayers.clear()
         // detachPlayer() releases both players, including a secondary one that only the
         // manager knows about (it is created lazily during playback).
         playbackManager.detachPlayer()
