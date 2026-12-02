@@ -53,12 +53,18 @@ import java.util.concurrent.Executor
  * The foreground state is only kept when it is already held, so no new background
  * foreground-service start is triggered on Android 12+, where the system refuses to
  * promote a service of a backgrounded app.
+ *
+ * The exception is a running app: [appIsPlaying] asks for the foreground on its own, because
+ * Media3 asks for it only when its own view of the session says that the player is playing,
+ * and that view can lag behind the app. The request then goes out at the moment the playback
+ * starts, while the app is in the foreground and the promotion is allowed.
  */
 internal fun shouldKeepPlaybackServiceInForeground(
     hasContent: Boolean,
     startInForegroundRequired: Boolean,
-    alreadyInForeground: Boolean
-): Boolean = hasContent && (startInForegroundRequired || alreadyInForeground)
+    alreadyInForeground: Boolean,
+    appIsPlaying: Boolean = false
+): Boolean = hasContent && (startInForegroundRequired || appIsPlaying || alreadyInForeground)
 
 class PlaybackService : MediaSessionService() {
 
@@ -504,7 +510,12 @@ class PlaybackService : MediaSessionService() {
                     "watch: systemFg=" + isServiceInForeground() +
                         " media3Fg=" + foregroundDecision +
                         " ongoing=" + runCatching { isPlaybackOngoing }.getOrDefault(false) +
-                        " ownController=" + ownControllerState
+                        " ownController=" + ownControllerState +
+                        " controllerPwr=" + ownController?.playWhenReady +
+                        " controllerState=" + ownController?.playbackState +
+                        " controllerPos=" + ownController?.currentPosition +
+                        " controllerDur=" + ownController?.duration +
+                        " appPlaying=" + playbackManager.isPlaying.value
                 )
                 session?.let { PlaybackDiagnostics.log(sessionStateLine(it)) }
             }
@@ -534,10 +545,21 @@ class PlaybackService : MediaSessionService() {
     override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
         val hasContent = !session.player.currentTimeline.isEmpty
         val alreadyInForeground = isPlaybackOngoing
+        // Media3 asks for the foreground only when its own view of the session says that the
+        // player is playing. That view is fed by the events of the player and can lag behind
+        // the app: the journal of a real session showed "required=false" while the track was
+        // playing, and the service stayed a background service that the system stops about a
+        // minute into the playback.
+        //
+        // The app knows better than that view: it decides itself when the playback runs. The
+        // request goes out at the moment the playback starts, while the app is in the
+        // foreground - a request from the background is refused by Android 12 and later.
+        val playing = playbackManager.isPlaying.value
         val keepInForeground = shouldKeepPlaybackServiceInForeground(
             hasContent = hasContent,
             startInForegroundRequired = startInForegroundRequired,
-            alreadyInForeground = alreadyInForeground
+            alreadyInForeground = alreadyInForeground,
+            appIsPlaying = playing
         )
         Log.d(
             TAG,
@@ -551,7 +573,7 @@ class PlaybackService : MediaSessionService() {
         PlaybackDiagnostics.log(sessionStateLine(session))
         PlaybackDiagnostics.log(
             "notification update: foreground=$keepInForeground content=$hasContent " +
-                "required=$startInForegroundRequired was=$alreadyInForeground " +
+                "required=$startInForegroundRequired playing=$playing was=$alreadyInForeground " +
                 "playerState=${session.player.playbackState} " +
                 "playWhenReady=${session.player.playWhenReady} " +
                 "windows=${session.player.currentTimeline.windowCount}"

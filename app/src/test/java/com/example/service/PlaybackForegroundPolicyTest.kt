@@ -53,6 +53,34 @@ class PlaybackForegroundPolicyTest {
     }
 
     @Test
+    fun `a playing app asks for the foreground on its own`() {
+        // Media3 asks for the foreground only when its own view of the session says that the
+        // player is playing, and that view can lag behind the app. A service that never got
+        // the foreground is a background service, and the system stops it about a minute into
+        // the playback.
+        assertTrue(
+            shouldKeepPlaybackServiceInForeground(
+                hasContent = true,
+                startInForegroundRequired = false,
+                alreadyInForeground = false,
+                appIsPlaying = true
+            )
+        )
+    }
+
+    @Test
+    fun `a paused app without content does not ask for the foreground`() {
+        assertFalse(
+            shouldKeepPlaybackServiceInForeground(
+                hasContent = false,
+                startInForegroundRequired = false,
+                alreadyInForeground = false,
+                appIsPlaying = true
+            )
+        )
+    }
+
+    @Test
     fun `playing always keeps the service in the foreground`() {
         assertTrue(
             shouldKeepPlaybackServiceInForeground(
