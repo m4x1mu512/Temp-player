@@ -84,16 +84,19 @@ class PlaybackService : MediaSessionService() {
                     playbackManager.pauseForAudioFocus()
                 }
                 Log.d(TAG, "Audio focus temporarily lost; resume=$resumeAfterTransientFocusLoss")
+                PlaybackDiagnostics.log("audio focus lost temporarily, resume=$resumeAfterTransientFocusLoss")
             }
             AudioManager.AUDIOFOCUS_LOSS -> {
                 resumeAfterTransientFocusLoss = false
                 playbackManager.pauseForAudioFocus()
                 Log.d(TAG, "Audio focus permanently lost")
+                PlaybackDiagnostics.log("audio focus lost permanently")
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
                 val shouldResume = resumeAfterTransientFocusLoss
                 resumeAfterTransientFocusLoss = false
                 Log.d(TAG, "Audio focus regained; resume=$shouldResume")
+                PlaybackDiagnostics.log("audio focus regained, resume=$shouldResume")
                 if (shouldResume) playbackManager.play()
             }
         }

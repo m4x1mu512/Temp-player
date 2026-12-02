@@ -1650,6 +1650,13 @@ class PlaybackManager private constructor(private val context: Context) {
                 tickCount++
                 if (tickCount % 60 == 0) {
                     saveCurrentState()
+                    // Позиция в журнале показывает, дошёл ли плеер до конца трека или
+                    // остановился намертво: без неё не отличить остановку от зависания.
+                    PlaybackDiagnostics.log(
+                        "position: ${activePlayer?.currentPosition}ms " +
+                            "state=${activePlayer?.playbackState} " +
+                            "track=${_currentTrack.value?.title}"
+                    )
                 }
                 delay(250)
             }
