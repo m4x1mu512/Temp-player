@@ -39,15 +39,30 @@ class PlaybackService : MediaSessionService() {
 
     private var audioManager: AudioManager? = null
     private var audioFocusRequest: AudioFocusRequest? = null
+    private var resumeAfterTransientFocusLoss = false
 
     private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS,
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                playbackManager.pause()
+                // Resume only if playback was active before the interruption. The manager's
+                // dedicated pause path does not treat this system pause as a user pause.
+                resumeAfterTransientFocusLoss =
+                    playbackManager.activePlayer?.let { it.playWhenReady || it.isPlaying } == true
+                if (resumeAfterTransientFocusLoss) {
+                    playbackManager.pauseForAudioFocus()
+                }
+                Log.d(TAG, "Audio focus temporarily lost; resume=$resumeAfterTransientFocusLoss")
+            }
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                resumeAfterTransientFocusLoss = false
+                playbackManager.pauseForAudioFocus()
+                Log.d(TAG, "Audio focus permanently lost")
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
-                // Focus regained
+                val shouldResume = resumeAfterTransientFocusLoss
+                resumeAfterTransientFocusLoss = false
+                Log.d(TAG, "Audio focus regained; resume=$shouldResume")
+                if (shouldResume) playbackManager.play()
             }
         }
     }
@@ -102,17 +117,20 @@ class PlaybackService : MediaSessionService() {
         return object : ForwardingPlayer(player) {
             override fun play() {
                 Log.d(TAG, "play")
+                resumeAfterTransientFocusLoss = false
                 requestSystemAudioFocus()
                 playbackManager.play()
             }
 
             override fun pause() {
                 Log.d(TAG, "pause")
+                resumeAfterTransientFocusLoss = false
                 playbackManager.pause()
             }
 
             override fun stop() {
                 Log.d(TAG, "stop")
+                resumeAfterTransientFocusLoss = false
                 playbackManager.stop()
                 abandonSystemAudioFocus()
             }
@@ -207,6 +225,21 @@ class PlaybackService : MediaSessionService() {
         playbackManager.onRequestAudioFocus = {
             requestSystemAudioFocus()
         }
+        playbackManager.onUserPlaybackPauseRequested = {
+            resumeAfterTransientFocusLoss = false
+        }
+        playbackManager.onUserPlaybackStartRequested = {
+            resumeAfterTransientFocusLoss = false
+        }
+
+        // Media3 reports when Android refuses to promote this service to foreground. This
+        // is especially important on Android 12+ where a service left in the background can
+        // be stopped shortly after the screen turns off.
+        setListener(object : MediaSessionService.Listener {
+            override fun onForegroundServiceStartNotAllowedException() {
+                Log.e(TAG, "Android refused to promote PlaybackService to foreground; background playback may be stopped")
+            }
+        })
 
         // Only the first player is built here. The second one exists solely for crossfading
         // and PlaybackManager creates it a few seconds into playback, so a cold start no
@@ -301,6 +334,8 @@ class PlaybackService : MediaSessionService() {
         // service before releasing its players/session, otherwise a later playback event
         // can retain or call a destroyed Service instance.
         playbackManager.onRequestAudioFocus = null
+        playbackManager.onUserPlaybackPauseRequested = null
+        playbackManager.onUserPlaybackStartRequested = null
         playbackManager.onActivePlayerChanged = null
         serviceScope.cancel()
         mediaSession?.run {
