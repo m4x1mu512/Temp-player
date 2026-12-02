@@ -175,7 +175,11 @@ class PlaybackService : MediaSessionService() {
             override fun addListener(listener: Player.Listener) {
                 super.addListener(object : Player.Listener by listener {
                     override fun onPlaybackStateChanged(playbackState: Int) {
-                        listener.onPlaybackStateChanged(sessionState(playbackState))
+                        val corrected = sessionState(playbackState)
+                        if (corrected != playbackState) {
+                            Log.d(TAG, "Session state corrected: $playbackState -> $corrected")
+                        }
+                        listener.onPlaybackStateChanged(corrected)
                     }
                 })
             }
@@ -381,15 +385,21 @@ class PlaybackService : MediaSessionService() {
     @OptIn(UnstableApi::class)
     override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
         val hasContent = !session.player.currentTimeline.isEmpty
+        val alreadyInForeground = isPlaybackOngoing
         val keepInForeground = shouldKeepPlaybackServiceInForeground(
             hasContent = hasContent,
             startInForegroundRequired = startInForegroundRequired,
-            alreadyInForeground = isPlaybackOngoing
+            alreadyInForeground = alreadyInForeground
         )
-        if (foregroundDecision != keepInForeground) {
-            foregroundDecision = keepInForeground
-            Log.d(TAG, "Playback service foreground state: $keepInForeground (content=$hasContent)")
-        }
+        Log.d(
+            TAG,
+            "Notification update: foreground=$keepInForeground content=$hasContent " +
+                "required=$startInForegroundRequired was=$alreadyInForeground " +
+                "playerState=${session.player.playbackState} " +
+                "playWhenReady=${session.player.playWhenReady} " +
+                "items=${session.player.currentTimeline.itemCount}"
+        )
+        foregroundDecision = keepInForeground
         super.onUpdateNotification(session, keepInForeground)
     }
 
@@ -426,7 +436,13 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
-        Log.d(TAG, "onDestroy")
+        Log.d(
+            TAG,
+            "onDestroy: foreground=$foregroundDecision " +
+                "playerState=${playbackManager.activePlayer?.playbackState} " +
+                "playing=${playbackManager.isPlaying.value} " +
+                "track=${playbackManager.currentTrack.value?.title}"
+        )
         try {
             unregisterReceiver(noisyReceiver)
         } catch (_: Exception) {}

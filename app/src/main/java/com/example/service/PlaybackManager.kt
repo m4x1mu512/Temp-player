@@ -407,6 +407,7 @@ class PlaybackManager private constructor(private val context: Context) {
         override fun onPlaybackStateChanged(playbackState: Int) {
             val isThisPlayerActive = (isPlayerA && activePlayerIndex == 0) || (!isPlayerA && activePlayerIndex == 1)
             val player = if (isPlayerA) playerA else playerB
+            Log.d("TempPlayer", "Player state: ${playbackState} (active=$isThisPlayerActive)")
 
             if (isThisPlayerActive && player != null) {
                 when (playbackState) {
@@ -495,6 +496,10 @@ class PlaybackManager private constructor(private val context: Context) {
 
         override fun onPlayerError(error: PlaybackException) {
             val isThisPlayerActive = (isPlayerA && activePlayerIndex == 0) || (!isPlayerA && activePlayerIndex == 1)
+            // The error used to be swallowed: only the UI message was set. A decoding or
+            // audio-sink failure is one of the ways the session can end up idle, and it must
+            // be visible in the exported logs.
+            Log.e("TempPlayer", "Playback error (code=${error.errorCode}): ${error.localizedMessage}", error)
             if (isThisPlayerActive) {
                 _errorMessage.value = "Не удалось воспроизвести файл: ${error.localizedMessage ?: "ошибка декодирования"}"
                 _isPlaying.value = false

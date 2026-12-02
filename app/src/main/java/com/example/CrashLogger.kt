@@ -27,7 +27,7 @@ object CrashLogger {
     private const val TAG = "CrashLogger"
     private const val CRASH_LOG_FILE_NAME = "crash.log"
     private const val FULL_EXPORT_LOG_FILE_NAME = "app_logs.txt"
-    private const val LOGCAT_TIMEOUT_MS = 10_000L
+    private const val LOGCAT_TIMEOUT_MS = 20_000L
 
     private var defaultHandler: Thread.UncaughtExceptionHandler? = null
     private var isInitialized = false
@@ -185,7 +185,9 @@ object CrashLogger {
                 try {
                     BufferedReader(InputStreamReader(runningProcess.inputStream)).use { reader ->
                         var count = 0
-                        while (count < 1500) {
+                        // Playback floods the process with MediaCodec logs, so a short
+                        // window pushed the interesting lines out of the export.
+                        while (count < 8000) {
                             val line = reader.readLine() ?: break
                             synchronized(log) { log.appendLine(line) }
                             count++
