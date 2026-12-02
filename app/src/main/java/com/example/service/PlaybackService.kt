@@ -264,10 +264,6 @@ class PlaybackService : MediaSessionService() {
                 return playbackManager.duration.value.takeIf { it > 0L } ?: C.TIME_UNSET
             }
 
-            // The session player is a forwarding view over one ExoPlayer instance, while
-            // PlaybackManager can switch the active instance during crossfade. Always expose
-            // the manager's current player state so MediaController never caches the outgoing
-            // player's position or playWhenReady value after a hand-off.
             // This ForwardingPlayer is permanently bound to one ExoPlayer instance.
             // Read state from that same instance: mixing values from PlaybackManager.activePlayer
             // with events emitted by the wrapped player can desynchronise MediaSession's
