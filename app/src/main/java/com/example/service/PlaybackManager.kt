@@ -924,9 +924,12 @@ class PlaybackManager private constructor(private val context: Context) {
     fun stop() {
         Log.d("TempPlayer", "stop")
         crossfadeController.cancelCrossfade()
+        // The flag has to be cleared before the players are stopped: stopping raises the
+        // idle state, and the session must report that idle state so the notification
+        // disappears when the user stops the playback.
+        _isPlaying.value = false
         playerA?.stop()
         playerB?.stop()
-        _isPlaying.value = false
         visualizerController.onPlaybackStateChanged(false)
         stopPositionTracking()
         saveCurrentState()

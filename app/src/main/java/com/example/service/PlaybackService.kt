@@ -147,6 +147,39 @@ class PlaybackService : MediaSessionService() {
 
     private fun createForwardingPlayer(player: Player): ForwardingPlayer {
         return object : ForwardingPlayer(player) {
+
+            /**
+             * The state the media session has to see. The ExoPlayer is idle between two
+             * items - setMediaItem() resets it and it stays idle until prepare() has
+             * finished. Media3 reads that as "the session has nothing to play" and cancels
+             * the media notification, which also drops the foreground service. While the app
+             * is still playing, ready is reported instead.
+             */
+            private fun sessionState(rawState: Int): Int {
+                return sessionPlaybackState(
+                    playerState = rawState,
+                    hasPlayerError = getPlayerError() != null,
+                    isPlaying = playbackManager.isPlaying.value
+                )
+            }
+
+            override fun getPlaybackState(): Int {
+                return sessionState(super.getPlaybackState())
+            }
+
+            /**
+             * Media3 reads the session state from the player's events, not from a query, so
+             * the idle state has to be corrected where it is delivered. Every listener of the
+             * session player gets the corrected state instead of the raw idle one.
+             */
+            override fun addListener(listener: Player.Listener) {
+                super.addListener(object : Player.Listener by listener {
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        listener.onPlaybackStateChanged(sessionState(playbackState))
+                    }
+                })
+            }
+
             override fun play() {
                 Log.d(TAG, "play")
                 resumeAfterTransientFocusLoss = false
