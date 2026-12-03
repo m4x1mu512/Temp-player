@@ -670,9 +670,7 @@ fun ExpandablePlayerSheet(
             viewModel.previousTrack(forcePrevious = false)
         }
 
-        // Interpolate the surface geometry continuously instead of snapping its corners
-        // when the expanded state changes. This is the core shape morph for Liquid Glass.
-        val sheetCornerRadius = lerp(20.dp, 0.dp, progressForDrawing())
+        val sheetCornerRadius = if (isExpanded) 0.dp else 20.dp
 
         // Sheet Container with real-time translationY revealing whatever screen is underneath
         MaterialTheme(colorScheme = playerMaterialColorScheme) {
@@ -838,15 +836,25 @@ fun ExpandablePlayerSheet(
                     val glassShape = RoundedCornerShape(
                         topStart = sheetCornerRadius,
                         topEnd = sheetCornerRadius,
-                        bottomStart = lerp(18.dp, 0.dp, progressForDrawing()),
-                        bottomEnd = lerp(18.dp, 0.dp, progressForDrawing())
+                        bottomStart = if (isExpanded) 0.dp else 18.dp,
+                        bottomEnd = if (isExpanded) 0.dp else 18.dp
                     )
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(miniBarHeight)
                             .graphicsLayer {
-                                alpha = (1f - progressForDrawing()).coerceIn(0f, 1f)
+                                // Update the glass card's clip on the render layer, not in
+                                // composition, so each animation frame does not recompose the sheet.
+                                val morphProgress = progressForDrawing()
+                                shape = RoundedCornerShape(
+                                    topStart = lerp(20.dp, 0.dp, morphProgress),
+                                    topEnd = lerp(20.dp, 0.dp, morphProgress),
+                                    bottomStart = lerp(18.dp, 0.dp, morphProgress),
+                                    bottomEnd = lerp(18.dp, 0.dp, morphProgress)
+                                )
+                                clip = true
+                                alpha = (1f - morphProgress).coerceIn(0f, 1f)
                             }
                             // Read only the page layer behind this sibling surface. The backdrop
                             // is clipped to the same rounded shape, so no rectangular blur layer
@@ -855,7 +863,15 @@ fun ExpandablePlayerSheet(
                                 if (backdrop != null) {
                                     Modifier.drawBackdrop(
                                         backdrop = backdrop,
-                                        shape = { glassShape },
+                                        shape = {
+                                            val morphProgress = progressForDrawing()
+                                            RoundedCornerShape(
+                                                topStart = lerp(20.dp, 0.dp, morphProgress),
+                                                topEnd = lerp(20.dp, 0.dp, morphProgress),
+                                                bottomStart = lerp(18.dp, 0.dp, morphProgress),
+                                                bottomEnd = lerp(18.dp, 0.dp, morphProgress)
+                                            )
+                                        },
                                         effects = {
                                             backdropBlur(24.dp.toPx())
                                         }
@@ -888,7 +904,7 @@ fun ExpandablePlayerSheet(
                             // layer, so do not let the mini-player's edge stroke bleed onto the
                             // physical screen perimeter on devices with backdrop compositing.
                             .then(
-                                if (!isExpanded) {
+                                if (!isExpanded && !isLiquidGlassTransitionVisible) {
                                     Modifier.border(
                                         width = 1.dp,
                                         color = (if (colorScheme.isDark) Color.White else Color.Black)
