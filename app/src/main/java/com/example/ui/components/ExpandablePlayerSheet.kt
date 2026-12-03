@@ -501,6 +501,10 @@ fun ExpandablePlayerSheet(
         val maxDragPx = (screenHeightPx - collapsedVisibleHeightPx).coerceAtLeast(0f)
 
         var isExpanded by rememberSaveable { mutableStateOf(false) }
+        // Keep the Liquid Glass layer composed for the complete collapse animation.
+        // Its alpha follows the same sheet progress, so it morphs into the compact glass bar
+        // instead of disappearing as soon as isExpanded changes to false.
+        var isLiquidGlassTransitionVisible by remember { mutableStateOf(false) }
         val animOffsetY = remember { Animatable(maxDragPx) }
         var dragOffsetY by remember { mutableFloatStateOf(maxDragPx) }
         var isDragging by remember { mutableStateOf(false) }
@@ -550,32 +554,49 @@ fun ExpandablePlayerSheet(
         // Expand / Collapse Helper functions
         val expandToFull: () -> Unit = {
             isExpanded = true
+            if (liquidGlassPlayerEnabled) isLiquidGlassTransitionVisible = true
             isDragging = false
             coroutineScope.launch {
                 animOffsetY.animateTo(
                     targetValue = 0f,
-                    animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
+                    animationSpec = if (liquidGlassPlayerEnabled) {
+                        spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow)
+                    } else {
+                        tween(durationMillis = 320, easing = FastOutSlowInEasing)
+                    }
                 )
             }
         }
         val collapseToMini: () -> Unit = {
             isExpanded = false
+            if (liquidGlassPlayerEnabled) isLiquidGlassTransitionVisible = true
             isDragging = false
             coroutineScope.launch {
                 animOffsetY.animateTo(
                     targetValue = maxDragPx,
-                    animationSpec = tween(durationMillis = 290, easing = FastOutSlowInEasing)
+                    animationSpec = if (liquidGlassPlayerEnabled) {
+                        spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow)
+                    } else {
+                        tween(durationMillis = 290, easing = FastOutSlowInEasing)
+                    }
                 )
+                if (liquidGlassPlayerEnabled) isLiquidGlassTransitionVisible = false
             }
         }
         val collapseToMiniFast: () -> Unit = {
             isExpanded = false
+            if (liquidGlassPlayerEnabled) isLiquidGlassTransitionVisible = true
             isDragging = false
             coroutineScope.launch {
                 animOffsetY.animateTo(
                     targetValue = maxDragPx,
-                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
+                    animationSpec = if (liquidGlassPlayerEnabled) {
+                        spring(dampingRatio = 0.90f, stiffness = Spring.StiffnessMedium)
+                    } else {
+                        tween(durationMillis = 240, easing = FastOutSlowInEasing)
+                    }
                 )
+                if (liquidGlassPlayerEnabled) isLiquidGlassTransitionVisible = false
             }
         }
 
@@ -597,6 +618,7 @@ fun ExpandablePlayerSheet(
                 else -> progressForDrawing() >= 0.5f
             }
             isExpanded = targetExpanded
+            if (liquidGlassPlayerEnabled) isLiquidGlassTransitionVisible = true
             coroutineScope.launch {
                 animOffsetY.snapTo(dragOffsetY)
                 isDragging = false
@@ -604,8 +626,15 @@ fun ExpandablePlayerSheet(
                 animOffsetY.animateTo(
                     targetValue = targetValue,
                     initialVelocity = velocityY,
-                    animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
+                    animationSpec = if (liquidGlassPlayerEnabled) {
+                        spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow)
+                    } else {
+                        spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
+                    }
                 )
+                if (liquidGlassPlayerEnabled && !targetExpanded) {
+                    isLiquidGlassTransitionVisible = false
+                }
             }
         }
 
@@ -641,7 +670,9 @@ fun ExpandablePlayerSheet(
             viewModel.previousTrack(forcePrevious = false)
         }
 
-        val sheetCornerRadius = if (isExpanded) 0.dp else 20.dp
+        // Interpolate the surface geometry continuously instead of snapping its corners
+        // when the expanded state changes. This is the core shape morph for Liquid Glass.
+        val sheetCornerRadius = lerp(20.dp, 0.dp, progressForDrawing())
 
         // Sheet Container with real-time translationY revealing whatever screen is underneath
         MaterialTheme(colorScheme = playerMaterialColorScheme) {
@@ -807,8 +838,8 @@ fun ExpandablePlayerSheet(
                     val glassShape = RoundedCornerShape(
                         topStart = sheetCornerRadius,
                         topEnd = sheetCornerRadius,
-                        bottomStart = if (isExpanded) 0.dp else 18.dp,
-                        bottomEnd = if (isExpanded) 0.dp else 18.dp
+                        bottomStart = lerp(18.dp, 0.dp, progressForDrawing()),
+                        bottomEnd = lerp(18.dp, 0.dp, progressForDrawing())
                     )
                     Box(
                         modifier = Modifier
@@ -1850,7 +1881,7 @@ fun ExpandablePlayerSheet(
                 // The expanded mini-player is rendered by this sheet, not PlayerScreen.
                 // Keep the legacy layout underneath and place the opt-in Liquid Glass
                 // presentation above it only while the sheet is fully expanded.
-                if (isExpanded && liquidGlassPlayerEnabled) {
+                if ((isExpanded || isLiquidGlassTransitionVisible) && liquidGlassPlayerEnabled) {
                     LiquidGlassExpandedPlayer(
                         track = track,
                         isLandscape = isLandscape,
@@ -1881,6 +1912,7 @@ fun ExpandablePlayerSheet(
                         onAudioSpecs = { /* Audio details remain available in the legacy player layout. */ },
                         modifier = Modifier
                             .fillMaxSize()
+                            .graphicsLayer { alpha = progressForDrawing() }
                             .zIndex(10f)
                     )
                 }
