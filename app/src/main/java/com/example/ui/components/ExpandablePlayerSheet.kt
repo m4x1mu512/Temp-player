@@ -797,6 +797,9 @@ fun ExpandablePlayerSheet(
                                             if (totalDragY > 10f && totalDragY > abs(totalDragX) * 0.8f) {
                                                 isDraggingSheet = true
                                                 isDragging = true
+                                                if (liquidGlassPlayerEnabled) {
+                                                    isLiquidGlassTransitionVisible = true
+                                                }
                                                 dragOffsetY = animOffsetY.value
                                             }
                                         } else {
@@ -804,6 +807,9 @@ fun ExpandablePlayerSheet(
                                             if (totalDragY < -5f && abs(totalDragY) > abs(totalDragX) * 0.6f) {
                                                 isDraggingSheet = true
                                                 isDragging = true
+                                                if (liquidGlassPlayerEnabled) {
+                                                    isLiquidGlassTransitionVisible = true
+                                                }
                                                 dragOffsetY = animOffsetY.value
                                             } else if (abs(totalDragX) > 28f && abs(totalDragX) > abs(totalDragY) * 1.5f) {
                                                 isHorizontalTrackSwipe = true
@@ -1895,8 +1901,8 @@ fun ExpandablePlayerSheet(
                 }
 
                 // The expanded mini-player is rendered by this sheet, not PlayerScreen.
-                // Keep the legacy layout underneath and place the opt-in Liquid Glass
-                // presentation above it only while the sheet is fully expanded.
+                // Keep the legacy layout underneath and retain the opt-in Liquid Glass
+                // presentation throughout expansion, collapse, and interactive dragging.
                 if ((isExpanded || isLiquidGlassTransitionVisible) && liquidGlassPlayerEnabled) {
                     LiquidGlassExpandedPlayer(
                         track = track,
