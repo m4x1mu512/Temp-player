@@ -108,6 +108,7 @@ class PlaybackService : MediaSessionService() {
 
     /** Whether the connection of the own controller is still running. */
     private var ownControllerConnecting = false
+    private var serviceStartCommandReceived = false
 
     private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
@@ -449,7 +450,7 @@ class PlaybackService : MediaSessionService() {
             val registered = isSessionAdded(session)
             Log.d(TAG, "Media session published after playback: id=${session.id} registered=$registered")
             PlaybackDiagnostics.log("media session published after playback: id=${session.id} registered=$registered")
-            if (registered && ownController == null && !ownControllerConnecting) {
+            if (registered && serviceStartCommandReceived && ownController == null && !ownControllerConnecting) {
                 connectOwnController()
             }
             if (!registered) sessionPublicationStarted = false
@@ -658,9 +659,14 @@ class PlaybackService : MediaSessionService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
+        serviceStartCommandReceived = true
 
-        // Do not connect the controller here: an idle session must stay invisible until the
-        // first playback. publishMediaSession() connects it immediately after addSession().
+        // A service started only for lifecycle setup must not publish an idle session.
+        // If playback was already active before this start command, connect now; otherwise
+        // publishMediaSession() will connect the controller after the first real Play.
+        if (mediaSession?.let { isSessionAdded(it) } == true && ownController == null && !ownControllerConnecting) {
+            connectOwnController()
+        }
         if (!foregroundWatchStarted) {
             foregroundWatchStarted = true
             startForegroundWatch()
