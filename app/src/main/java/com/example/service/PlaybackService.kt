@@ -33,6 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.IdentityHashMap
@@ -87,6 +88,8 @@ class PlaybackService : MediaSessionService() {
     private var sessionPlayer: ForwardingPlayer? = null
     private var foregroundDecision: Boolean? = null
     private var ownController: MediaController? = null
+    @Volatile
+    private var sessionPublicationStarted = false
 
     /**
      * The outcome of the connection of the own controller.
@@ -386,22 +389,14 @@ class PlaybackService : MediaSessionService() {
             .build()
         mediaSession = session
 
-        // The session has to be registered with the service.
-        //
-        // Media3 watches only the sessions that were added to it: that is what creates the
-        // media notification and what promotes the service to the foreground. A session that
-        // is only built and kept in a field is invisible to Media3, so no notification was
-        // ever posted, the service stayed an ordinary background service, and Android stopped
-        // it about a minute after the playback started - the music stopped with it.
-        addSession(session)
-        val registered = isSessionAdded(session)
-        Log.d(TAG, "Media session added to the service: id=" + session.id + " registered=" + registered)
-        PlaybackDiagnostics.log("media session added: id=" + session.id + " registered=" + registered)
+        // Keep the session private while the app is merely open. Media3 starts observing a
+        // session (and may publish its media notification) only after addSession(). We defer
+        // that registration until PlaybackManager reports actual playback, matching the
+        // expected Android media-controls lifecycle: launch is silent, first play publishes.
+        PlaybackDiagnostics.log("media session created but not published: id=" + session.id)
 
-        // The session has to be watched by a controller. Media3 reads the state and the queue
-        // of a session through a connected controller, and only a session that is watched that
-        // way gets a media notification and promotes the service to the foreground. The
-        // connection is made when the service is started, see onStartCommand().
+        // The controller is connected only after registration. Connecting it at service
+        // startup would make Media3 observe an idle session and could publish a blank player.
 
         playbackManager.onActivePlayerChanged = { newActivePlayer ->
             try {
@@ -419,6 +414,15 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        // StateFlow replays the current value on collection, so this also covers a service
+        // restart while playback is already active. A pause does not unregister the session:
+        // Android keeps the same controls visible and can resume through the same session.
+        serviceScope.launch {
+            playbackManager.isPlaying.collect { playing ->
+                if (playing) publishMediaSession()
+            }
+        }
+
         // Restore last track and queue if available and no current track in PlaybackManager
         if (playbackManager.currentTrack.value == null) {
             serviceScope.launch {
@@ -428,6 +432,31 @@ class PlaybackService : MediaSessionService() {
                     e.printStackTrace()
                 }
             }
+        }
+    }
+
+    /**
+     * Registers the session exactly once, at the first real playback start. The session
+     * remains registered across pauses and track changes so system controls never flicker.
+     */
+    @OptIn(UnstableApi::class)
+    private fun publishMediaSession() {
+        val session = mediaSession ?: return
+        if (sessionPublicationStarted || isSessionAdded(session)) return
+        sessionPublicationStarted = true
+        try {
+            addSession(session)
+            val registered = isSessionAdded(session)
+            Log.d(TAG, "Media session published after playback: id=${session.id} registered=$registered")
+            PlaybackDiagnostics.log("media session published after playback: id=${session.id} registered=$registered")
+            if (registered && ownController == null && !ownControllerConnecting) {
+                connectOwnController()
+            }
+            if (!registered) sessionPublicationStarted = false
+        } catch (t: Throwable) {
+            sessionPublicationStarted = false
+            Log.e(TAG, "Could not publish media session", t)
+            PlaybackDiagnostics.log("media session publish failed: " + t.javaClass.simpleName + ": " + t.message)
         }
     }
 
@@ -630,13 +659,8 @@ class PlaybackService : MediaSessionService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
 
-        // Media3 watches a session through its controllers, and only a watched session gets a
-        // media notification and a foreground service. The controller is connected here and not
-        // in onCreate(): the connection belongs to the running service, and a service that is
-        // only bound does not need it.
-        if (ownController == null && !ownControllerConnecting) {
-            connectOwnController()
-        }
+        // Do not connect the controller here: an idle session must stay invisible until the
+        // first playback. publishMediaSession() connects it immediately after addSession().
         if (!foregroundWatchStarted) {
             foregroundWatchStarted = true
             startForegroundWatch()
@@ -645,7 +669,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
-        return mediaSession
+        // Do not expose an idle session to system controllers before the first Play.
+        return mediaSession?.takeIf { isSessionAdded(it) }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
