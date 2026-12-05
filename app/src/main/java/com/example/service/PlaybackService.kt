@@ -680,12 +680,37 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Media3's default stops the service only when it is not in the foreground. The
-        // previous override stopped it whenever the player was paused, which killed the
-        // playback even though the session was still alive and the service was foreground.
+        // Swiping the app away from Recents is an explicit request to close the player.
+        // This is intentionally different from pressing Home or switching apps: those only
+        // trigger Activity.onStop(), while onTaskRemoved() is called when the task is removed.
+        Log.d(TAG, "onTaskRemoved: stopping playback and removing media session")
+        PlaybackDiagnostics.log("task removed (swiped away): stopping playback and removing media session")
+
+        try {
+            playbackManager.stop()
+        } catch (t: Throwable) {
+            Log.w(TAG, "Could not stop playback after task removal", t)
+            PlaybackDiagnostics.log("task removal playback stop failed: " + t.javaClass.simpleName)
+        }
+
+        resumeAfterTransientFocusLoss = false
+        abandonSystemAudioFocus()
+
+        // Remove the session from Media3 before stopping the service so the system media
+        // notification is cancelled immediately rather than leaving stale controls behind.
+        mediaSession?.let { session ->
+            try {
+                if (isSessionAdded(session)) {
+                    removeSession(session)
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "Could not remove media session after task removal", t)
+                PlaybackDiagnostics.log("task removal session removal failed: " + t.javaClass.simpleName)
+            }
+        }
+
         super.onTaskRemoved(rootIntent)
-        Log.d(TAG, "onTaskRemoved")
-        PlaybackDiagnostics.log("task removed (swiped away)")
+        stopSelf()
     }
 
     override fun onDestroy() {
