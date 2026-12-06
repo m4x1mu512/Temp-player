@@ -151,6 +151,7 @@ import com.example.R
 import com.example.data.model.AudioTrackSpecs
 import com.example.data.model.MiniPlayerBgMode
 import com.example.data.model.RepeatMode
+import com.example.data.model.ExpandedPlayerSkin
 import com.example.data.model.ThemeMode
 import com.example.data.model.Track
 import com.example.ui.components.AddToPlaylistDialog
@@ -204,7 +205,8 @@ fun PlayerScreen(
     val sleepTimerMode by viewModel.sleepTimerMode.collectAsStateWithLifecycle()
     val sleepTimerRemaining by viewModel.sleepTimerRemainingMillis.collectAsStateWithLifecycle()
     val autoRotate by viewModel.autoRotate.collectAsStateWithLifecycle()
-    val liquidGlassPlayerEnabled by viewModel.liquidGlassPlayerEnabled.collectAsStateWithLifecycle()
+    val expandedPlayerSkin by viewModel.expandedPlayerSkin.collectAsStateWithLifecycle()
+    val liquidGlassPlayerEnabled = expandedPlayerSkin == ExpandedPlayerSkin.LIQUID_GLASS
 
     val equalizerBands by viewModel.equalizerBands.collectAsStateWithLifecycle()
     val equalizerPreset by viewModel.equalizerPreset.collectAsStateWithLifecycle()
