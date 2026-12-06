@@ -964,7 +964,7 @@ fun ExpandablePlayerSheet(
                 val currentArtCornerRadius = miniCornerRadius
 
                 // Soft album-art accent glow: adds depth to the full player without competing with the cover.
-                if (isExpanded || animOffsetY.isRunning) {
+                if (!liquidGlassPlayerEnabled && (isExpanded || animOffsetY.isRunning)) {
                     Box(
                         modifier = Modifier
                             .offset(y = (fullArtY - 44.dp).coerceAtLeast(0.dp))
@@ -1000,30 +1000,40 @@ fun ExpandablePlayerSheet(
                         .graphicsLayer {
                             val drawProgress = progressForDrawing()
                             val miniScale = miniArtSize / fullArtSize
-                            val scale = (miniScale + (1f - miniScale) * drawProgress).coerceAtLeast(0.01f)
-                            val drawCornerRadius = lerp(miniCornerRadius, fullCornerRadius, drawProgress)
+                            // Liquid Glass owns its own full-screen morph. Keep the legacy
+                            // artwork at mini-player geometry and only fade it away, rather
+                            // than running a second size/position animation underneath it.
+                            val morphProgress = if (liquidGlassPlayerEnabled) 0f else drawProgress
+                            val scale = (miniScale + (1f - miniScale) * morphProgress).coerceAtLeast(0.01f)
+                            val drawCornerRadius = lerp(miniCornerRadius, fullCornerRadius, morphProgress)
                             val swipe = if (isTrackSwiping) trackSwipeDragOffset else trackSwipeOffset.value
 
                             transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
                             scaleX = scale
                             scaleY = scale
-                            translationX = with(density) {
-                                (lerp(miniArtX, fullArtX, drawProgress) - miniArtX).toPx()
-                            } + swipe * 0.4f
-                            translationY = with(density) {
+                            translationX = if (liquidGlassPlayerEnabled) {
+                                swipe * 0.4f
+                            } else {
+                                with(density) {
+                                    (lerp(miniArtX, fullArtX, drawProgress) - miniArtX).toPx()
+                                } + swipe * 0.4f
+                            }
+                            translationY = if (liquidGlassPlayerEnabled) 0f else with(density) {
                                 (lerp(miniArtY, fullArtY, drawProgress) - miniArtY).toPx()
                             }
+                            alpha = if (liquidGlassPlayerEnabled) (1f - drawProgress).coerceIn(0f, 1f) else 1f
                             shape = RoundedCornerShape(drawCornerRadius / scale)
                             clip = true
                             shadowElevation = with(density) {
-                                (lerp(2.dp, if (simplifiedShadows) 8.dp else 18.dp, drawProgress) / scale).toPx()
+                                (if (liquidGlassPlayerEnabled) 2.dp else
+                                    lerp(2.dp, if (simplifiedShadows) 8.dp else 18.dp, drawProgress) / scale).toPx()
                             }
-                            spotShadowColor = if (!simplifiedShadows && isPlaying) {
+                            spotShadowColor = if (!liquidGlassPlayerEnabled && !simplifiedShadows && isPlaying) {
                                 NeonCyan.copy(alpha = 0.18f * drawProgress)
                             } else {
                                 Color.Black.copy(alpha = 0.16f)
                             }
-                            ambientShadowColor = if (!simplifiedShadows && isPlaying) {
+                            ambientShadowColor = if (!liquidGlassPlayerEnabled && !simplifiedShadows && isPlaying) {
                                 NeonPurple.copy(alpha = 0.10f * drawProgress)
                             } else {
                                 Color.Transparent
@@ -1186,7 +1196,7 @@ fun ExpandablePlayerSheet(
                                     val drawProgress = progressForDrawing()
                                     val miniCenterOffset = miniArtY + miniArtSize / 2 - miniBarHeight / 2
                                     val fullCenterOffset = fullArtY + fullArtSize / 2 - miniBarHeight / 2
-                                    translationY = with(density) {
+                                    translationY = if (liquidGlassPlayerEnabled) 0f else with(density) {
                                         (lerp(miniCenterOffset, fullCenterOffset, drawProgress) - miniCenterOffset).toPx()
                                     }
                                 }
@@ -1277,7 +1287,7 @@ fun ExpandablePlayerSheet(
 
                 // 3. FULL PLAYER ELEMENTS (Visible when expanded, fades in smoothly)
                 val fullAlpha = 1f
-                if (isExpanded || animOffsetY.isRunning) {
+                if (!liquidGlassPlayerEnabled && (isExpanded || animOffsetY.isRunning)) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1900,9 +1910,9 @@ fun ExpandablePlayerSheet(
                     }
                 }
 
-                // The expanded mini-player is rendered by this sheet, not PlayerScreen.
-                // Keep the legacy layout underneath and retain the opt-in Liquid Glass
-                // presentation throughout expansion, collapse, and interactive dragging.
+                // The legacy player is used only when Liquid Glass is disabled.
+                // With Liquid Glass enabled, its full-screen composition is the sole
+                // expanded presentation; the legacy mini-player only fades away.
                 if ((isExpanded || isLiquidGlassTransitionVisible) && liquidGlassPlayerEnabled) {
                     LiquidGlassExpandedPlayer(
                         track = track,
