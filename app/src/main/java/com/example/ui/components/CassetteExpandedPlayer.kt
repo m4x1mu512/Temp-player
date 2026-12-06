@@ -358,6 +358,13 @@ private fun CassetteControlPanel(
                 CassetteButton("PLAY", if (isPlaying) "Ⅱ" else "▶", true, onPlayPause)
                 CassetteButton("FF", "▶▶", false, onSeekForward)
                 CassetteButton("REW", "◀◀", false, onSeekBack)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    CassetteButton("PREVIOUS", "◀|", false, onPrevious, Modifier.weight(1f), compact = true)
+                    CassetteButton("NEXT", "|▶", false, onNext, Modifier.weight(1f), compact = true)
+                }
                 CassetteButton("STOP/EJECT", "■  ▲", false, onCollapse)
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -392,12 +399,27 @@ private fun CassetteControlPanel(
 }
 
 @Composable
-private fun CassetteButton(label: String, symbol: String, highlighted: Boolean, onClick: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, color = CassetteBody, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+private fun CassetteButton(
+    label: String,
+    symbol: String,
+    highlighted: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            label,
+            color = CassetteBody,
+            fontSize = if (compact) 7.sp else 9.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = if (compact) 0.sp else 1.sp,
+            maxLines = 1
+        )
         Spacer(Modifier.height(4.dp))
         Box(
-            Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(10.dp))
+            Modifier.fillMaxWidth().height(if (compact) 38.dp else 44.dp)
+                .clip(RoundedCornerShape(10.dp))
                 .background(Color(0xFFFBFAFF))
                 .border(3.dp, CassetteInk, RoundedCornerShape(10.dp))
                 .clickable(onClick = onClick),
