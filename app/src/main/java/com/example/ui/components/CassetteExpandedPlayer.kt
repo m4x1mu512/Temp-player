@@ -234,13 +234,19 @@ private fun CassetteWindow(track: Track, isPlaying: Boolean, modifier: Modifier 
                 Modifier.weight(0.82f).fillMaxHeight(),
                 contentAlignment = Alignment.Center
             ) {
+                val cassetteLabel = "${track.artist} — ${track.title}"
+                val labelFontSize = (
+                    maxHeight.value * 0.86f /
+                        (cassetteLabel.length.coerceAtLeast(1) * 0.52f)
+                    ).coerceIn(5.5f, 12f).sp
                 Text(
-                    text = "${track.artist} — ${track.title}",
+                    text = cassetteLabel,
                     color = Color(0xFF17171B),
-                    fontSize = 12.sp,
+                    fontSize = labelFontSize,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    softWrap = false,
+                    overflow = TextOverflow.Clip,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.width(maxHeight).graphicsLayer { rotationZ = 270f }
                 )
@@ -262,11 +268,11 @@ private fun CassetteWindow(track: Track, isPlaying: Boolean, modifier: Modifier 
                     .border(1.5.dp, Color(0xFF77747D), RoundedCornerShape(7.dp))
                     .padding(horizontal = 7.dp, vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceBetween
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                CassetteReel(isPlaying, Modifier.fillMaxWidth().aspectRatio(1f))
-                CassetteTape(Modifier.fillMaxWidth().weight(1f).padding(vertical = 2.dp))
-                CassetteReel(isPlaying, Modifier.fillMaxWidth().aspectRatio(1f))
+                CassetteReel(isPlaying, Modifier.fillMaxWidth().weight(0.36f))
+                CassetteTape(Modifier.fillMaxWidth().weight(0.28f))
+                CassetteReel(isPlaying, Modifier.fillMaxWidth().weight(0.36f))
             }
 
             // Small inspection holes and the square tape-protection window on the right.
