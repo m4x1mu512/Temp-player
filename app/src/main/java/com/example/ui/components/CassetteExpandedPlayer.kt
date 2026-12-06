@@ -44,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -358,20 +359,20 @@ private fun ReelDrawing(rotation: Float, modifier: Modifier = Modifier) {
         val center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
         drawCircle(Color(0xFFF8F7F2), radius, center)
         drawCircle(Color(0xFF8F8D97), radius, center, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
-        drawCircle(Color(0xFF25242B), radius * 0.48f, center)
+        drawCircle(Color(0xFF17161C), radius * 0.34f, center)
         rotate(rotation, center) {
             repeat(6) { index ->
                 rotate(index * 60f, center) {
                     drawRoundRect(
-                        color = Color(0xFF111117),
-                        topLeft = androidx.compose.ui.geometry.Offset(center.x - radius * 0.14f, center.y - radius * 0.42f),
-                        size = androidx.compose.ui.geometry.Size(radius * 0.28f, radius * 0.38f),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius * 0.06f)
+                        color = Color(0xFF17161C),
+                        topLeft = androidx.compose.ui.geometry.Offset(center.x - radius * 0.13f, center.y - radius * 0.53f),
+                        size = androidx.compose.ui.geometry.Size(radius * 0.26f, radius * 0.25f),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius * 0.035f)
                     )
                 }
             }
         }
-        drawCircle(Color(0xFFB9B7C0), radius * 0.12f, center)
+        drawCircle(Color(0xFFAAA7B0), radius * 0.09f, center)
     }
 }
 
