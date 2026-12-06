@@ -44,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -213,71 +214,120 @@ private fun CassetteMainDeck(
 private fun CassetteWindow(track: Track, isPlaying: Boolean, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(24.dp))
-            .background(Color(0xFF252630))
-            .border(2.dp, Color(0xFF171820), RoundedCornerShape(24.dp))
-            .padding(12.dp),
+            .clip(RoundedCornerShape(22.dp))
+            .background(Color(0xFF171923))
+            .border(3.dp, Color(0xFF11131D), RoundedCornerShape(22.dp))
+            .padding(8.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(
             Modifier.fillMaxSize()
                 .clip(RoundedCornerShape(15.dp))
-                .background(CassetteWhite)
-                .border(2.dp, Color(0xFFB7B6C0), RoundedCornerShape(15.dp))
-                .padding(10.dp),
+                .background(Color(0xFFF0EFF0))
+                .border(1.dp, Color(0xFFD4D2D6), RoundedCornerShape(15.dp))
+                .padding(horizontal = 8.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(
-                Modifier.weight(0.9f).fillMaxHeight(),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
+            // The handwritten cassette label runs vertically along the left edge.
+            BoxWithConstraints(
+                Modifier.weight(0.82f).fillMaxHeight(),
+                contentAlignment = Alignment.Center
             ) {
-                Text("SIDE A", color = CassetteBody, fontSize = 10.sp, fontWeight = FontWeight.Black)
-                Spacer(Modifier.height(8.dp))
                 Text(
-                    text = track.album.take(22).ifBlank { "STEREO" },
-                    color = CassetteBody,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
+                    text = "${track.artist} — ${track.title}",
+                    color = Color(0xFF17171B),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis
+                    modifier = Modifier.width(maxHeight).graphicsLayer { rotationZ = 270f }
+                )
+                Text(
+                    "A",
+                    color = Color(0xFF17171B),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.align(Alignment.BottomCenter)
                 )
             }
+
+            // Transparent cassette window with two reels and the exposed magnetic tape.
             Column(
                 Modifier.weight(1.7f).fillMaxHeight()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFFB9B7C0))
-                    .border(2.dp, Color(0xFF8F8D97), RoundedCornerShape(8.dp))
-                    .padding(8.dp),
-                verticalArrangement = Arrangement.SpaceEvenly,
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .padding(vertical = 8.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(Color(0xFFD0CDD2))
+                    .border(1.5.dp, Color(0xFF77747D), RoundedCornerShape(7.dp))
+                    .padding(horizontal = 7.dp, vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
-                CassetteReel(isPlaying, Modifier.weight(1f).fillMaxWidth().padding(3.dp))
-                Box(
-                    Modifier.fillMaxWidth().height(22.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(Color(0xFF5C5962)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(Modifier.fillMaxWidth(0.72f).height(7.dp).clip(CircleShape).background(Color(0xFF24232A)))
-                }
-                CassetteReel(isPlaying, Modifier.weight(1f).fillMaxWidth().padding(3.dp))
+                CassetteReel(isPlaying, Modifier.fillMaxWidth().aspectRatio(1f))
+                CassetteTape(Modifier.fillMaxWidth().weight(1f).padding(vertical = 2.dp))
+                CassetteReel(isPlaying, Modifier.fillMaxWidth().aspectRatio(1f))
             }
+
+            // Small inspection holes and the square tape-protection window on the right.
             Column(
-                Modifier.weight(0.7f).fillMaxHeight().padding(start = 7.dp),
+                Modifier.weight(0.72f).fillMaxHeight().padding(start = 9.dp, top = 18.dp, bottom = 18.dp),
                 verticalArrangement = Arrangement.SpaceEvenly,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                repeat(4) {
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFF24232A)))
+                repeat(2) {
+                    Box(Modifier.size(9.dp).clip(CircleShape).background(Color(0xFF15151A)))
                 }
-                Box(Modifier.width(16.dp).height(24.dp).background(Color(0xFF34343A)))
-                Text("A", color = CassetteBody, fontSize = 12.sp, fontWeight = FontWeight.Black)
+                Box(
+                    Modifier.size(25.dp).clip(RoundedCornerShape(2.dp))
+                        .background(Color(0xFF24232A))
+                        .border(2.dp, Color(0xFFB7B4BC), RoundedCornerShape(2.dp))
+                )
+                repeat(2) {
+                    Box(Modifier.size(9.dp).clip(CircleShape).background(Color(0xFF15151A)))
+                }
             }
         }
-        Row(Modifier.fillMaxSize().padding(4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
-            repeat(2) { CassetteScrew() }
+
+        // Four recessed metal screws in the cassette shell.
+        Column(Modifier.fillMaxSize().padding(4.dp), verticalArrangement = Arrangement.SpaceBetween) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                CassetteScrew()
+                CassetteScrew()
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                CassetteScrew()
+                CassetteScrew()
+            }
+        }
+    }
+}
+
+@Composable
+private fun CassetteTape(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val tapeBrush = Brush.verticalGradient(
+            colors = listOf(Color(0xFF211D20), Color(0xFF40383A), Color(0xFF211D20))
+        )
+        drawRect(tapeBrush)
+        val curvedTop = Path().apply {
+            moveTo(0f, size.height * 0.28f)
+            quadraticTo(size.width * 0.5f, -size.height * 0.08f, size.width, size.height * 0.28f)
+            lineTo(size.width, size.height)
+            lineTo(0f, size.height)
+            close()
+        }
+        drawPath(curvedTop, tapeBrush)
+        // Fine white tape-length marks printed along the left side.
+        val tickCount = 11
+        for (index in 0 until tickCount) {
+            val y = size.height * (0.32f + index * 0.062f)
+            val tickWidth = if (index % 5 == 0) size.width * 0.25f else size.width * 0.13f
+            drawLine(
+                color = Color(0xFFE9E6E7),
+                start = androidx.compose.ui.geometry.Offset(size.width * 0.035f, y),
+                end = androidx.compose.ui.geometry.Offset(size.width * 0.035f + tickWidth, y),
+                strokeWidth = if (index % 5 == 0) 2.dp.toPx() else 1.4.dp.toPx()
+            )
         }
     }
 }
