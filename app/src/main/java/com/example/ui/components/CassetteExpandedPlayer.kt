@@ -153,7 +153,7 @@ private fun CassetteMainDeck(
         CassetteWindow(
             track = track,
             isPlaying = isPlaying,
-            modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 14.dp)
+            modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp).aspectRatio(33f / 52f)
         )
 
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
