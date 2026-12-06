@@ -1,0 +1,410 @@
+package com.example.ui.components
+
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.Track
+import kotlinx.coroutines.flow.StateFlow
+
+private val CassetteBody = Color(0xFF30313D)
+private val CassettePanel = Color(0xFFE4E3F0)
+private val CassetteOrange = Color(0xFFFFA51F)
+private val CassetteInk = Color(0xFF171821)
+private val CassetteWhite = Color(0xFFF7F5F0)
+
+@Composable
+internal fun CassetteExpandedPlayer(
+    track: Track,
+    isPlaying: Boolean,
+    duration: Long,
+    positionFlow: StateFlow<Long>,
+    onCollapse: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onPrevious: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onSeekBack: () -> Unit,
+    onSeekForward: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val position by positionFlow.collectAsStateWithLifecycle(initialValue = 0L)
+    val total = duration.coerceAtLeast(0L)
+    val current = position.coerceIn(0L, total.coerceAtLeast(1L))
+    val timeText = remember(current) { cassetteTime(current) }
+    val totalText = remember(total) { cassetteTime(total) }
+
+    Surface(modifier = modifier.fillMaxSize(), color = CassetteBody) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val landscape = maxWidth > maxHeight
+            if (landscape) {
+                Row(Modifier.fillMaxSize()) {
+                    CassetteMainDeck(
+                        track, isPlaying, timeText, totalText, current, total,
+                        onSeek, onCollapse, Modifier.weight(1f).fillMaxHeight()
+                    )
+                    CassetteControlPanel(
+                        isPlaying, onPlayPause, onPrevious, onNext, onSeekBack,
+                        onSeekForward, onCollapse, Modifier.width(132.dp).fillMaxHeight()
+                    )
+                }
+            } else {
+                Row(Modifier.fillMaxSize()) {
+                    CassetteMainDeck(
+                        track, isPlaying, timeText, totalText, current, total,
+                        onSeek, onCollapse, Modifier.weight(1f).fillMaxHeight()
+                    )
+                    CassetteControlPanel(
+                        isPlaying, onPlayPause, onPrevious, onNext, onSeekBack,
+                        onSeekForward, onCollapse, Modifier.width(112.dp).fillMaxHeight()
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CassetteMainDeck(
+    track: Track,
+    isPlaying: Boolean,
+    timeText: String,
+    totalText: String,
+    position: Long,
+    duration: Long,
+    onSeek: (Long) -> Unit,
+    onCollapse: () -> Unit,
+    modifier: Modifier
+) {
+    Column(
+        modifier = modifier.padding(horizontal = 12.dp, vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                "FOLDMAN",
+                color = Color(0xFFF2F1F8),
+                fontSize = 31.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 6.sp,
+                maxLines = 1
+            )
+            Text(
+                "STEREO CASSETTE PLAYER  •  FM-8",
+                color = Color(0xFFE0DFE9),
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.4.sp
+            )
+        }
+
+        CassetteWindow(
+            track = track,
+            isPlaying = isPlaying,
+            modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 14.dp)
+        )
+
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(9.dp).clip(CircleShape).background(if (isPlaying) CassetteOrange else Color(0xFF625C58)))
+                Spacer(Modifier.width(8.dp))
+                Text("OPERATION", color = CassetteWhite, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                Spacer(Modifier.weight(1f))
+                Text("$timeText / $totalText", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
+                Spacer(Modifier.weight(1f))
+                Text("TAPE COUNTER", color = CassetteWhite, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            }
+            Slider(
+                value = if (duration > 0) position.toFloat().coerceIn(0f, duration.toFloat()) else 0f,
+                onValueChange = { onSeek(it.toLong()) },
+                valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp).height(30.dp),
+                colors = SliderDefaults.colors(
+                    thumbColor = CassetteOrange,
+                    activeTrackColor = CassetteOrange,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+                )
+            )
+            Text(
+                text = track.title,
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Text(
+                text = track.artist,
+                color = Color.White.copy(alpha = 0.72f),
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                "OPEN  ▶",
+                color = Color(0xFFF1F0F6),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 2.sp,
+                modifier = Modifier.padding(top = 12.dp).clickable(onClick = onCollapse)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CassetteWindow(track: Track, isPlaying: Boolean, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(24.dp))
+            .background(Color(0xFF252630))
+            .border(2.dp, Color(0xFF171820), RoundedCornerShape(24.dp))
+            .padding(12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            Modifier.fillMaxSize()
+                .clip(RoundedCornerShape(15.dp))
+                .background(CassetteWhite)
+                .border(2.dp, Color(0xFFB7B6C0), RoundedCornerShape(15.dp))
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                Modifier.weight(0.9f).fillMaxHeight(),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("SIDE A", color = CassetteBody, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = track.album.take(22).ifBlank { "STEREO" },
+                    color = CassetteBody,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Column(
+                Modifier.weight(1.7f).fillMaxHeight()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFFB9B7C0))
+                    .border(2.dp, Color(0xFF8F8D97), RoundedCornerShape(8.dp))
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.SpaceEvenly,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                CassetteReel(isPlaying, Modifier.weight(1f).fillMaxWidth().padding(3.dp))
+                Box(
+                    Modifier.fillMaxWidth().height(22.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color(0xFF5C5962)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(Modifier.fillMaxWidth(0.72f).height(7.dp).clip(CircleShape).background(Color(0xFF24232A)))
+                }
+                CassetteReel(isPlaying, Modifier.weight(1f).fillMaxWidth().padding(3.dp))
+            }
+            Column(
+                Modifier.weight(0.7f).fillMaxHeight().padding(start = 7.dp),
+                verticalArrangement = Arrangement.SpaceEvenly,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                repeat(4) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFF24232A)))
+                }
+                Box(Modifier.width(16.dp).height(24.dp).background(Color(0xFF34343A)))
+                Text("A", color = CassetteBody, fontSize = 12.sp, fontWeight = FontWeight.Black)
+            }
+        }
+        Row(Modifier.fillMaxSize().padding(4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+            repeat(2) { CassetteScrew() }
+        }
+    }
+}
+
+@Composable
+private fun CassetteReel(isPlaying: Boolean, modifier: Modifier = Modifier) {
+    if (isPlaying) {
+        val transition = rememberInfiniteTransition(label = "cassette_reel")
+        val rotation by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1800, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "cassette_reel_rotation"
+        )
+        ReelDrawing(rotation, modifier)
+    } else {
+        ReelDrawing(0f, modifier)
+    }
+}
+
+@Composable
+private fun ReelDrawing(rotation: Float, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.aspectRatio(1f)) {
+        val radius = size.minDimension * 0.43f
+        val center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
+        drawCircle(Color(0xFFF8F7F2), radius, center)
+        drawCircle(Color(0xFF8F8D97), radius, center, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
+        drawCircle(Color(0xFF25242B), radius * 0.48f, center)
+        rotate(rotation, center) {
+            repeat(6) { index ->
+                rotate(index * 60f, center) {
+                    drawRoundRect(
+                        color = Color(0xFF111117),
+                        topLeft = androidx.compose.ui.geometry.Offset(center.x - radius * 0.14f, center.y - radius * 0.42f),
+                        size = androidx.compose.ui.geometry.Size(radius * 0.28f, radius * 0.38f),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius * 0.06f)
+                    )
+                }
+            }
+        }
+        drawCircle(Color(0xFFB9B7C0), radius * 0.12f, center)
+    }
+}
+
+@Composable
+private fun CassetteScrew() {
+    Canvas(Modifier.size(9.dp)) {
+        drawCircle(Color(0xFF888791))
+        drawLine(Color(0xFF44434B), androidx.compose.ui.geometry.Offset(size.width * .25f, size.height * .25f), androidx.compose.ui.geometry.Offset(size.width * .75f, size.height * .75f), 1.2.dp.toPx(), cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun CassetteControlPanel(
+    isPlaying: Boolean,
+    onPlayPause: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onSeekBack: () -> Unit,
+    onSeekForward: () -> Unit,
+    onCollapse: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.background(CassettePanel).padding(horizontal = 8.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceEvenly
+    ) {
+        CassetteButton("PLAY", if (isPlaying) "Ⅱ" else "▶", true, onPlayPause)
+        CassetteButton("FF", "▶▶", false, onSeekForward)
+        CassetteButton("REW", "◀◀", false, onSeekBack)
+        CassetteButton("STOP/EJECT", "■  ▲", false, onCollapse)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("PHONES", color = CassetteBody, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            Spacer(Modifier.height(5.dp))
+            Box(Modifier.size(16.dp).clip(CircleShape).background(CassetteBody).border(3.dp, Color(0xFFAAA9B4), CircleShape))
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("VOLUME", color = CassetteBody, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            Spacer(Modifier.height(5.dp))
+            Column(
+                Modifier.width(32.dp).weight(1f).clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF343541)).border(2.dp, Color(0xFF9998A4), RoundedCornerShape(8.dp))
+                    .padding(vertical = 8.dp),
+                verticalArrangement = Arrangement.SpaceEvenly,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                (3..10).forEach { Text("$it", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold) }
+            }
+        }
+        Box(
+            Modifier.size(42.dp).clip(CircleShape).background(CassetteOrange)
+                .border(4.dp, Color(0xFFB9B7C0), CircleShape)
+                .clickable(onClick = onPlayPause),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("●", color = Color(0xFFDA8210), fontSize = 18.sp)
+        }
+        Text("TALK", color = CassetteBody, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+    }
+}
+
+@Composable
+private fun CassetteButton(label: String, symbol: String, highlighted: Boolean, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(label, color = CassetteBody, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Spacer(Modifier.height(4.dp))
+        Box(
+            Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFFFBFAFF))
+                .border(3.dp, CassetteInk, RoundedCornerShape(10.dp))
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                symbol,
+                color = if (highlighted) Color(0xFF9A4D00) else CassetteInk,
+                fontSize = if (highlighted) 24.sp else 18.sp,
+                fontWeight = FontWeight.Black
+            )
+        }
+    }
+}
+
+private fun cassetteTime(milliseconds: Long): String {
+    val seconds = (milliseconds.coerceAtLeast(0L) / 1000L)
+    val minutes = seconds / 60L
+    return "%02d:%02d".format(minutes, seconds % 60L)
+}
