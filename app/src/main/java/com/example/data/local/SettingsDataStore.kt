@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AccentColor
 import com.example.data.model.EqualizerPreset
+import com.example.data.model.ExpandedPlayerSkin
 import com.example.data.model.MiniPlayerBgMode
 import com.example.data.model.RepeatMode
 import com.example.data.model.ReverbPreset
@@ -149,6 +150,7 @@ class SettingsDataStore(private val context: Context) {
         private val KEY_MINI_PLAYER_CUSTOM_COLOR = longPreferencesKey("mini_player_custom_color")
         private val KEY_AUTO_ROTATE = booleanPreferencesKey("auto_rotate")
         private val KEY_LIQUID_GLASS_PLAYER_ENABLED = booleanPreferencesKey("liquid_glass_player_enabled")
+        private val KEY_EXPANDED_PLAYER_SKIN = stringPreferencesKey("expanded_player_skin")
         private val KEY_REPLAY_GAIN_ENABLED = booleanPreferencesKey("replay_gain_enabled")
         private val KEY_CROSSFADE_ENABLED = booleanPreferencesKey("crossfade_enabled")
         private val KEY_CROSSFADE_DURATION_SECONDS = intPreferencesKey("crossfade_duration_seconds")
@@ -342,8 +344,15 @@ class SettingsDataStore(private val context: Context) {
         preferences[KEY_AUTO_ROTATE] ?: true
     }
 
-    val liquidGlassPlayerEnabledFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
-        preferences[KEY_LIQUID_GLASS_PLAYER_ENABLED] ?: false
+    val expandedPlayerSkinFlow: Flow<ExpandedPlayerSkin> = context.dataStore.data.map { preferences ->
+        val storedSkin = preferences[KEY_EXPANDED_PLAYER_SKIN]
+        if (storedSkin != null) {
+            runCatching { ExpandedPlayerSkin.valueOf(storedSkin) }.getOrDefault(ExpandedPlayerSkin.CLASSIC)
+        } else if (preferences[KEY_LIQUID_GLASS_PLAYER_ENABLED] == true) {
+            ExpandedPlayerSkin.LIQUID_GLASS
+        } else {
+            ExpandedPlayerSkin.CLASSIC
+        }
     }
 
     val miniPlayerBgModeFlow: Flow<MiniPlayerBgMode> = context.dataStore.data.map { preferences ->
@@ -715,9 +724,10 @@ class SettingsDataStore(private val context: Context) {
         }
     }
 
-    suspend fun setLiquidGlassPlayerEnabled(enabled: Boolean) {
+    suspend fun setExpandedPlayerSkin(skin: ExpandedPlayerSkin) {
         context.dataStore.edit { preferences ->
-            preferences[KEY_LIQUID_GLASS_PLAYER_ENABLED] = enabled
+            preferences[KEY_EXPANDED_PLAYER_SKIN] = skin.name
+            preferences[KEY_LIQUID_GLASS_PLAYER_ENABLED] = skin == ExpandedPlayerSkin.LIQUID_GLASS
         }
     }
 
