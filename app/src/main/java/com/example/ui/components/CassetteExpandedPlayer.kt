@@ -342,42 +342,52 @@ private fun CassetteControlPanel(
     onCollapse: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier.background(CassettePanel).padding(horizontal = 8.dp, vertical = 14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceEvenly
-    ) {
-        CassetteButton("PLAY", if (isPlaying) "Ⅱ" else "▶", true, onPlayPause)
-        CassetteButton("FF", "▶▶", false, onSeekForward)
-        CassetteButton("REW", "◀◀", false, onSeekBack)
-        CassetteButton("STOP/EJECT", "■  ▲", false, onCollapse)
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("PHONES", color = CassetteBody, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-            Spacer(Modifier.height(5.dp))
-            Box(Modifier.size(16.dp).clip(CircleShape).background(CassetteBody).border(3.dp, Color(0xFFAAA9B4), CircleShape))
-        }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("VOLUME", color = CassetteBody, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-            Spacer(Modifier.height(5.dp))
-            Column(
-                Modifier.width(32.dp).weight(1f).clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF343541)).border(2.dp, Color(0xFF9998A4), RoundedCornerShape(8.dp))
-                    .padding(vertical = 8.dp),
-                verticalArrangement = Arrangement.SpaceEvenly,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                (3..10).forEach { Text("$it", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold) }
-            }
-        }
-        Box(
-            Modifier.size(42.dp).clip(CircleShape).background(CassetteOrange)
-                .border(4.dp, Color(0xFFB9B7C0), CircleShape)
-                .clickable(onClick = onPlayPause),
-            contentAlignment = Alignment.Center
+    BoxWithConstraints(modifier = modifier.background(CassettePanel)) {
+        val compactPanel = maxHeight < 560.dp
+        val volumeHeight = if (compactPanel) 76.dp else 112.dp
+        Column(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceEvenly
         ) {
-            Text("●", color = Color(0xFFDA8210), fontSize = 18.sp)
+            Column(
+                modifier = Modifier.padding(top = if (compactPanel) 10.dp else 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                CassetteButton("PLAY", if (isPlaying) "Ⅱ" else "▶", true, onPlayPause)
+                CassetteButton("FF", "▶▶", false, onSeekForward)
+                CassetteButton("REW", "◀◀", false, onSeekBack)
+                CassetteButton("STOP/EJECT", "■  ▲", false, onCollapse)
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("PHONES", color = CassetteBody, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                Spacer(Modifier.height(5.dp))
+                Box(Modifier.size(16.dp).clip(CircleShape).background(CassetteBody).border(3.dp, Color(0xFFAAA9B4), CircleShape))
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("VOLUME", color = CassetteBody, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                Spacer(Modifier.height(5.dp))
+                Column(
+                    Modifier.width(32.dp).height(volumeHeight).clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF343541)).border(2.dp, Color(0xFF9998A4), RoundedCornerShape(8.dp))
+                        .padding(vertical = 8.dp),
+                    verticalArrangement = Arrangement.SpaceEvenly,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    (3..10).forEach { Text("$it", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold) }
+                }
+            }
+            Box(
+                Modifier.size(42.dp).clip(CircleShape).background(CassetteOrange)
+                    .border(4.dp, Color(0xFFB9B7C0), CircleShape)
+                    .clickable(onClick = onPlayPause),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("●", color = Color(0xFFDA8210), fontSize = 18.sp)
+            }
+            Text("TALK", color = CassetteBody, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         }
-        Text("TALK", color = CassetteBody, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
     }
 }
 
