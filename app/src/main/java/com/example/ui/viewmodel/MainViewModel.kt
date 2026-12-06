@@ -10,6 +10,7 @@ import com.example.data.model.AccentColor
 import com.example.data.model.AudioTrackSpecs
 import com.example.data.model.EqualizerBand
 import com.example.data.model.EqualizerPreset
+import com.example.data.model.ExpandedPlayerSkin
 import com.example.data.model.MiniPlayerBgMode
 import com.example.data.model.Playlist
 import com.example.data.model.RepeatMode
@@ -406,10 +407,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = true
     )
 
-    val liquidGlassPlayerEnabled: StateFlow<Boolean> = settingsDataStore.liquidGlassPlayerEnabledFlow.stateIn(
+    val expandedPlayerSkin: StateFlow<ExpandedPlayerSkin> = settingsDataStore.expandedPlayerSkinFlow.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = false
+        initialValue = ExpandedPlayerSkin.CLASSIC
     )
 
     val replayGainEnabled: StateFlow<Boolean> = playbackManager.isReplayGainEnabled
@@ -970,9 +971,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setLiquidGlassPlayerEnabled(enabled: Boolean) {
+    fun setExpandedPlayerSkin(skin: ExpandedPlayerSkin) {
         viewModelScope.launch {
-            settingsDataStore.setLiquidGlassPlayerEnabled(enabled)
+            settingsDataStore.setExpandedPlayerSkin(skin)
         }
     }
 
