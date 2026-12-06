@@ -355,7 +355,7 @@ private fun CassetteControlPanel(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                CassetteButton("PLAY", if (isPlaying) "Ⅱ" else "▶", true, onPlayPause)
+                CassetteButton("STOP/EJECT", "■  ▲", false, onCollapse)
                 CassetteButton("FF", "▶▶", false, onSeekForward)
                 CassetteButton("REW", "◀◀", false, onSeekBack)
                 Row(
@@ -365,7 +365,7 @@ private fun CassetteControlPanel(
                     CassetteButton("PREVIOUS", "◀|", false, onPrevious, Modifier.weight(1f), compact = true)
                     CassetteButton("NEXT", "|▶", false, onNext, Modifier.weight(1f), compact = true)
                 }
-                CassetteButton("STOP/EJECT", "■  ▲", false, onCollapse)
+                CassetteButton("PLAY", if (isPlaying) "Ⅱ" else "▶", true, onPlayPause)
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("PHONES", color = CassetteBody, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
