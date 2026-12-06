@@ -139,7 +139,10 @@ private fun CassetteMainDeck(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                 Text(
                     "FOLDMAN",
                     color = Color(0xFFF2F1F8),
@@ -155,6 +158,23 @@ private fun CassetteMainDeck(
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.4.sp
                 )
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 6.dp, top = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier.size(9.dp).clip(CircleShape)
+                            .background(if (isPlaying) CassetteOrange else Color(0xFF625C58))
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "OPERATION",
+                        color = CassetteWhite,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp
+                    )
+                }
             }
 
             CassetteWindow(
@@ -166,30 +186,21 @@ private fun CassetteMainDeck(
                     .aspectRatio(33f / 52f)
             )
 
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    Modifier.fillMaxWidth().padding(horizontal = 6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
-                        Modifier.align(Alignment.CenterStart),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(Modifier.size(9.dp).clip(CircleShape).background(if (isPlaying) CassetteOrange else Color(0xFF625C58)))
-                        Spacer(Modifier.width(8.dp))
-                        Text("OPERATION", color = CassetteWhite, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                    }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("$timeText / $totalText", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
-                        Text(
-                            "TAPE COUNTER",
-                            color = CassetteWhite,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.sp,
-                            textAlign = TextAlign.Center
-                        )
-                    }
+            Column(
+                Modifier.fillMaxWidth().weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceEvenly
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("$timeText / $totalText", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
+                    Text(
+                        "TAPE COUNTER",
+                        color = CassetteWhite,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp,
+                        textAlign = TextAlign.Center
+                    )
                 }
                 Slider(
                     value = if (duration > 0) position.toFloat().coerceIn(0f, duration.toFloat()) else 0f,
@@ -241,7 +252,7 @@ private fun CassetteMainDeck(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 2.sp,
-                    modifier = Modifier.padding(top = 8.dp).clickable(onClick = onCollapse)
+                    modifier = Modifier.clickable(onClick = onCollapse)
                 )
             }
         }
