@@ -155,6 +155,7 @@ import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.model.AccentColor
+import com.example.data.model.ExpandedPlayerSkin
 import com.example.data.model.AudioTrackSpecs
 import com.example.data.model.RepeatMode
 import com.example.data.model.Track
@@ -225,7 +226,9 @@ fun ExpandablePlayerSheet(
 
     val sleepTimerMode by viewModel.sleepTimerMode.collectAsStateWithLifecycle()
     val autoRotate by viewModel.autoRotate.collectAsStateWithLifecycle()
-    val liquidGlassPlayerEnabled by viewModel.liquidGlassPlayerEnabled.collectAsStateWithLifecycle()
+    val expandedPlayerSkin by viewModel.expandedPlayerSkin.collectAsStateWithLifecycle()
+    val liquidGlassPlayerEnabled = expandedPlayerSkin == ExpandedPlayerSkin.LIQUID_GLASS
+    val cassettePlayerEnabled = expandedPlayerSkin == ExpandedPlayerSkin.CASSETTE
 
     // Equalizer, sleep-timer and playlist state is collected inside the dialogs that use it.
     // Collected here, every equalizer tweak and every sleep-timer tick (twice a second)
@@ -1913,6 +1916,26 @@ fun ExpandablePlayerSheet(
                 // The legacy player is used only when Liquid Glass is disabled.
                 // With Liquid Glass enabled, its full-screen composition is the sole
                 // expanded presentation; the legacy mini-player only fades away.
+                if (isExpanded && cassettePlayerEnabled) {
+                    CassetteExpandedPlayer(
+                        track = track,
+                        isPlaying = isPlaying,
+                        duration = duration,
+                        positionFlow = positionFlow,
+                        onCollapse = { collapseToMini() },
+                        onSeek = { viewModel.seekTo(it) },
+                        onPrevious = onButtonPreviousTrack,
+                        onPlayPause = { viewModel.togglePlayPause() },
+                        onNext = onSwipeNextTrack,
+                        onSeekBack = { viewModel.seekBackward10s() },
+                        onSeekForward = { viewModel.seekForward10s() },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = progressForDrawing() }
+                            .zIndex(11f)
+                    )
+                }
+
                 if ((isExpanded || isLiquidGlassTransitionVisible) && liquidGlassPlayerEnabled) {
                     LiquidGlassExpandedPlayer(
                         track = track,
