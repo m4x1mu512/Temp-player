@@ -190,23 +190,39 @@ private fun CassetteMainDeck(
                         inactiveTrackColor = Color.White.copy(alpha = 0.22f)
                     )
                 )
-                Text(
-                    text = track.title,
-                    color = Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    text = track.artist,
-                    color = Color.White.copy(alpha = 0.72f),
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val titleSize = (
+                        maxWidth.value * 0.92f /
+                            (track.title.length.coerceAtLeast(1) * 0.56f)
+                        ).coerceIn(8f, 14f).sp
+                    Text(
+                        text = track.title,
+                        color = Color.White,
+                        fontSize = titleSize,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val artistSize = (
+                        maxWidth.value * 0.92f /
+                            (track.artist.length.coerceAtLeast(1) * 0.54f)
+                        ).coerceIn(7f, 11f).sp
+                    Text(
+                        text = track.artist,
+                        color = Color.White.copy(alpha = 0.72f),
+                        fontSize = artistSize,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 Text(
                     "OPEN  ▶",
                     color = Color(0xFFF1F0F6),
