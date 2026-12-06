@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -129,84 +130,92 @@ private fun CassetteMainDeck(
     onCollapse: () -> Unit,
     modifier: Modifier
 ) {
-    Column(
-        modifier = modifier.padding(horizontal = 12.dp, vertical = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween
+    BoxWithConstraints(
+        modifier = modifier.padding(horizontal = 12.dp, vertical = 10.dp)
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                "FOLDMAN",
-                color = Color(0xFFF2F1F8),
-                fontSize = 31.sp,
-                fontWeight = FontWeight.Black,
-                letterSpacing = 6.sp,
-                maxLines = 1
-            )
-            Text(
-                "STEREO CASSETTE PLAYER  •  FM-8",
-                color = Color(0xFFE0DFE9),
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.4.sp
-            )
-        }
-
-        CassetteWindow(
-            track = track,
-            isPlaying = isPlaying,
-            modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp).aspectRatio(33f / 52f)
-        )
-
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(Modifier.size(9.dp).clip(CircleShape).background(if (isPlaying) CassetteOrange else Color(0xFF625C58)))
-                Spacer(Modifier.width(8.dp))
-                Text("OPERATION", color = CassetteWhite, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                Spacer(Modifier.weight(1f))
-                Text("$timeText / $totalText", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
-                Spacer(Modifier.weight(1f))
-                Text("TAPE COUNTER", color = CassetteWhite, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-            }
-            Slider(
-                value = if (duration > 0) position.toFloat().coerceIn(0f, duration.toFloat()) else 0f,
-                onValueChange = { onSeek(it.toLong()) },
-                valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp).height(30.dp),
-                colors = SliderDefaults.colors(
-                    thumbColor = CassetteOrange,
-                    activeTrackColor = CassetteOrange,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+        val cassetteMaxHeight = maxHeight * 0.48f
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    "FOLDMAN",
+                    color = Color(0xFFF2F1F8),
+                    fontSize = 31.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 6.sp,
+                    maxLines = 1
                 )
+                Text(
+                    "STEREO CASSETTE PLAYER  •  FM-8",
+                    color = Color(0xFFE0DFE9),
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.4.sp
+                )
+            }
+
+            CassetteWindow(
+                track = track,
+                isPlaying = isPlaying,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = cassetteMaxHeight)
+                    .aspectRatio(33f / 52f)
             )
-            Text(
-                text = track.title,
-                color = Color.White,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Text(
-                text = track.artist,
-                color = Color.White.copy(alpha = 0.72f),
-                fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                "OPEN  ▶",
-                color = Color(0xFFF1F0F6),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 2.sp,
-                modifier = Modifier.padding(top = 12.dp).clickable(onClick = onCollapse)
-            )
+
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.size(9.dp).clip(CircleShape).background(if (isPlaying) CassetteOrange else Color(0xFF625C58)))
+                    Spacer(Modifier.width(8.dp))
+                    Text("OPERATION", color = CassetteWhite, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Spacer(Modifier.weight(1f))
+                    Text("$timeText / $totalText", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
+                    Spacer(Modifier.weight(1f))
+                    Text("TAPE COUNTER", color = CassetteWhite, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                }
+                Slider(
+                    value = if (duration > 0) position.toFloat().coerceIn(0f, duration.toFloat()) else 0f,
+                    onValueChange = { onSeek(it.toLong()) },
+                    valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp).height(30.dp),
+                    colors = SliderDefaults.colors(
+                        thumbColor = CassetteOrange,
+                        activeTrackColor = CassetteOrange,
+                        inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+                    )
+                )
+                Text(
+                    text = track.title,
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = track.artist,
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    "OPEN  ▶",
+                    color = Color(0xFFF1F0F6),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 2.sp,
+                    modifier = Modifier.padding(top = 8.dp).clickable(onClick = onCollapse)
+                )
+            }
         }
     }
 }
