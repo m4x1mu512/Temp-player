@@ -264,32 +264,51 @@ private fun CassetteWindow(track: Track, isPlaying: Boolean, modifier: Modifier 
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(22.dp))
-            .background(Color(0xFF171923))
-            .border(3.dp, Color(0xFF11131D), RoundedCornerShape(22.dp))
+            .background(Color(0xFF080F15))
+            .border(3.dp, Color(0xFF050A0F), RoundedCornerShape(22.dp))
             .padding(8.dp),
         contentAlignment = Alignment.Center
     ) {
+        // Fine molded ribs on the dark cassette shell.
+        Canvas(Modifier.fillMaxSize().clip(RoundedCornerShape(15.dp))) {
+            for (index in 0..(size.width / 4.dp.toPx()).toInt()) {
+                val x = index * 4.dp.toPx()
+                drawLine(
+                    color = if (index % 2 == 0) Color(0xFF34434A).copy(alpha = 0.48f)
+                    else Color(0xFF050B10).copy(alpha = 0.55f),
+                    start = androidx.compose.ui.geometry.Offset(x, 0f),
+                    end = androidx.compose.ui.geometry.Offset(x, size.height),
+                    strokeWidth = 1.dp.toPx()
+                )
+            }
+        }
+
         Row(
             Modifier.fillMaxSize()
                 .clip(RoundedCornerShape(15.dp))
-                .background(Color(0xFFF0EFF0))
-                .border(1.dp, Color(0xFFD4D2D6), RoundedCornerShape(15.dp))
+                .background(Color(0xFF10212B))
+                .border(1.dp, Color(0xFF52616A), RoundedCornerShape(15.dp))
                 .padding(horizontal = 8.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // The handwritten cassette label runs vertically along the left edge.
+            // Cream paper label with the characteristic red edge stripes.
             BoxWithConstraints(
-                Modifier.weight(0.82f).fillMaxHeight(),
+                Modifier.weight(0.82f).fillMaxHeight()
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color(0xFFF0EBDD))
+                    .border(1.dp, Color(0xFFB7B5AA), RoundedCornerShape(4.dp)),
                 contentAlignment = Alignment.Center
             ) {
+                Box(Modifier.align(Alignment.CenterStart).fillMaxHeight().width(4.dp).background(Color(0xFFE52C20)))
+                Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(4.dp).background(Color(0xFFE52C20)))
                 val cassetteLabel = "${track.artist} — ${track.title}"
                 val labelFontSize = (
                     maxHeight.value * 0.86f /
                         (cassetteLabel.length.coerceAtLeast(1) * 0.52f)
-                    ).coerceIn(5.5f, 12f).sp
+                    ).coerceIn(5.5f, 10f).sp
                 Text(
                     text = cassetteLabel,
-                    color = Color(0xFF17171B),
+                    color = Color(0xFF17191A),
                     fontSize = labelFontSize,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -300,20 +319,20 @@ private fun CassetteWindow(track: Track, isPlaying: Boolean, modifier: Modifier 
                 )
                 Text(
                     "A",
-                    color = Color(0xFF17171B),
+                    color = Color(0xFF17191A),
                     fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.Bold,
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
             }
 
-            // Transparent cassette window with two reels and the exposed magnetic tape.
+            // Dark central cassette mechanism, with recessed reel wells and a glass tape window.
             Column(
                 Modifier.weight(1.7f).fillMaxHeight()
                     .padding(vertical = 8.dp)
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(Color(0xFFD0CDD2))
-                    .border(1.5.dp, Color(0xFF77747D), RoundedCornerShape(7.dp))
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(Color(0xFF07131B))
+                    .border(1.5.dp, Color(0xFF53616A), RoundedCornerShape(5.dp))
                     .padding(horizontal = 7.dp, vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -323,22 +342,35 @@ private fun CassetteWindow(track: Track, isPlaying: Boolean, modifier: Modifier 
                 CassetteReel(isPlaying, Modifier.fillMaxWidth().weight(0.36f))
             }
 
-            // Small inspection holes and the square tape-protection window on the right.
+            // Branding and molded inspection holes on the right-hand strip.
             Column(
-                Modifier.weight(0.72f).fillMaxHeight().padding(start = 9.dp, top = 18.dp, bottom = 18.dp),
+                Modifier.weight(0.72f).fillMaxHeight()
+                    .padding(start = 5.dp, top = 10.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.SpaceEvenly,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                repeat(2) {
-                    Box(Modifier.size(9.dp).clip(CircleShape).background(Color(0xFF15151A)))
-                }
-                Box(
-                    Modifier.size(25.dp).clip(RoundedCornerShape(2.dp))
-                        .background(Color(0xFF24232A))
-                        .border(2.dp, Color(0xFFB7B4BC), RoundedCornerShape(2.dp))
+                Text("TDK", color = Color(0xFFE1E7E8), fontSize = 11.sp, fontWeight = FontWeight.Black)
+                Text(
+                    "NORMAL BIAS 120µs • EQ A90",
+                    color = Color(0xFFD8E0E2),
+                    fontSize = 5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.graphicsLayer { rotationZ = 270f }
                 )
                 repeat(2) {
-                    Box(Modifier.size(9.dp).clip(CircleShape).background(Color(0xFF15151A)))
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFF03080C))
+                        .border(1.dp, Color(0xFF52616A), CircleShape))
+                }
+                Box(
+                    Modifier.size(24.dp).clip(RoundedCornerShape(2.dp))
+                        .background(Color(0xFF070D12))
+                        .border(2.dp, Color(0xFF77828A), RoundedCornerShape(2.dp))
+                )
+                repeat(2) {
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFF03080C))
+                        .border(1.dp, Color(0xFF52616A), CircleShape))
                 }
             }
         }
@@ -411,9 +443,18 @@ private fun ReelDrawing(rotation: Float, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier.aspectRatio(1f)) {
         val radius = size.minDimension * 0.43f
         val center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
-        drawCircle(Color(0xFFF8F7F2), radius, center)
-        drawCircle(Color(0xFF8F8D97), radius, center, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
-        drawCircle(Color(0xFF17161C), radius * 0.34f, center)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFFFFFFFF), Color(0xFFD8E0E0), Color(0xFF89979A)),
+                center = center,
+                radius = radius * 1.15f
+            ),
+            radius = radius,
+            center = center
+        )
+        drawCircle(Color(0xFF64747A), radius, center, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
+        drawCircle(Color(0xFFB6C0C0), radius * 0.82f, center, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
+        drawCircle(Color(0xFF101A20), radius * 0.34f, center)
         rotate(rotation, center) {
             repeat(6) { index ->
                 rotate(index * 60f, center) {
