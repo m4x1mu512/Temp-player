@@ -269,18 +269,50 @@ private fun CassetteWindow(track: Track, isPlaying: Boolean, modifier: Modifier 
             .padding(8.dp),
         contentAlignment = Alignment.Center
     ) {
-        // Fine molded ribs on the dark cassette shell.
+        // Molded shell texture: fine ribs, raised perimeter and beveled shoulders.
         Canvas(Modifier.fillMaxSize().clip(RoundedCornerShape(15.dp))) {
-            for (index in 0..(size.width / 4.dp.toPx()).toInt()) {
-                val x = index * 4.dp.toPx()
+            val ribStep = 3.dp.toPx()
+            for (index in 0..(size.width / ribStep).toInt()) {
+                val x = index * ribStep
                 drawLine(
-                    color = if (index % 2 == 0) Color(0xFF34434A).copy(alpha = 0.48f)
-                    else Color(0xFF050B10).copy(alpha = 0.55f),
+                    color = if (index % 2 == 0) Color(0xFF46545A).copy(alpha = 0.42f)
+                    else Color(0xFF02070B).copy(alpha = 0.72f),
                     start = androidx.compose.ui.geometry.Offset(x, 0f),
                     end = androidx.compose.ui.geometry.Offset(x, size.height),
                     strokeWidth = 1.dp.toPx()
                 )
             }
+            // Raised horizontal ribs at the top and bottom edges, as on a molded cassette shell.
+            for (index in 0..8) {
+                val yTop = 3.dp.toPx() + index * 2.dp.toPx()
+                val yBottom = size.height - 3.dp.toPx() - index * 2.dp.toPx()
+                drawLine(
+                    color = Color(0xFF819097).copy(alpha = 0.22f),
+                    start = androidx.compose.ui.geometry.Offset(2.dp.toPx(), yTop),
+                    end = androidx.compose.ui.geometry.Offset(size.width - 2.dp.toPx(), yTop),
+                    strokeWidth = 1.dp.toPx()
+                )
+                drawLine(
+                    color = Color(0xFF02070B).copy(alpha = 0.5f),
+                    start = androidx.compose.ui.geometry.Offset(2.dp.toPx(), yBottom),
+                    end = androidx.compose.ui.geometry.Offset(size.width - 2.dp.toPx(), yBottom),
+                    strokeWidth = 1.dp.toPx()
+                )
+            }
+            drawRoundRect(
+                color = Color(0xFF7C8A90).copy(alpha = 0.48f),
+                topLeft = androidx.compose.ui.geometry.Offset(1.dp.toPx(), 1.dp.toPx()),
+                size = androidx.compose.ui.geometry.Size(size.width - 2.dp.toPx(), size.height - 2.dp.toPx()),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(14.dp.toPx()),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx())
+            )
+            drawRoundRect(
+                color = Color(0xFF02070B).copy(alpha = 0.8f),
+                topLeft = androidx.compose.ui.geometry.Offset(4.dp.toPx(), 4.dp.toPx()),
+                size = androidx.compose.ui.geometry.Size(size.width - 8.dp.toPx(), size.height - 8.dp.toPx()),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(11.dp.toPx()),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx())
+            )
         }
 
         Row(
@@ -553,7 +585,7 @@ private fun CassetteReel(isPlaying: Boolean, modifier: Modifier = Modifier) {
 @Composable
 private fun ReelDrawing(rotation: Float, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier.aspectRatio(1f)) {
-        val radius = size.minDimension * 0.43f
+        val radius = size.minDimension * 0.34f
         val center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
         drawCircle(
             brush = Brush.radialGradient(
@@ -564,9 +596,10 @@ private fun ReelDrawing(rotation: Float, modifier: Modifier = Modifier) {
             radius = radius,
             center = center
         )
+        drawCircle(Color(0xFF071017), radius * 1.08f, center, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx()))
         drawCircle(Color(0xFF64747A), radius, center, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
         drawCircle(Color(0xFFB6C0C0), radius * 0.82f, center, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
-        drawCircle(Color(0xFF101A20), radius * 0.34f, center)
+        drawCircle(Color(0xFF101A20), radius * 0.27f, center)
         rotate(rotation, center) {
             repeat(6) { index ->
                 rotate(index * 60f, center) {
