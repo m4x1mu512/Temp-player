@@ -392,30 +392,142 @@ private fun CassetteWindow(track: Track, isPlaying: Boolean, modifier: Modifier 
 @Composable
 private fun CassetteTape(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
-        val tapeBrush = Brush.verticalGradient(
-            colors = listOf(Color(0xFF211D20), Color(0xFF40383A), Color(0xFF211D20))
+        val w = size.width
+        val h = size.height
+        val outerRadius = 4.dp.toPx()
+        val frameBrush = Brush.linearGradient(
+            colors = listOf(Color(0xFF657078), Color(0xFF111C23), Color(0xFF02090F)),
+            start = androidx.compose.ui.geometry.Offset.Zero,
+            end = androidx.compose.ui.geometry.Offset(w, h)
         )
-        drawRect(tapeBrush)
-        val curvedTop = Path().apply {
-            moveTo(0f, size.height * 0.28f)
-            quadraticTo(size.width * 0.5f, -size.height * 0.08f, size.width, size.height * 0.28f)
-            lineTo(size.width, size.height)
-            lineTo(0f, size.height)
+        // Deep recessed bezel around the clear tape window.
+        drawRoundRect(
+            brush = frameBrush,
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(outerRadius)
+        )
+        drawRoundRect(
+            color = Color(0xFF050A0F),
+            topLeft = androidx.compose.ui.geometry.Offset(w * 0.045f, h * 0.025f),
+            size = androidx.compose.ui.geometry.Size(w * 0.91f, h * 0.95f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(outerRadius * 0.65f)
+        )
+
+        val left = w * 0.105f
+        val right = w * 0.895f
+        val top = h * 0.055f
+        val bottom = h * 0.945f
+        val innerWidth = right - left
+        val innerHeight = bottom - top
+
+        // Slightly smoky transparent glass, brighter toward the center.
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(Color(0xFF26343A), Color(0xFF819094), Color(0xFF26343A)),
+                startY = top,
+                endY = bottom
+            ),
+            topLeft = androidx.compose.ui.geometry.Offset(left, top),
+            size = androidx.compose.ui.geometry.Size(innerWidth, innerHeight),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx())
+        )
+
+        // Tape wound on the upper and lower hubs, with curved exposed edges.
+        val upperSpool = Path().apply {
+            moveTo(left, top)
+            lineTo(right, top)
+            lineTo(right, top + innerHeight * 0.31f)
+            quadraticTo(w * 0.5f, top + innerHeight * 0.43f, left, top + innerHeight * 0.31f)
             close()
         }
-        drawPath(curvedTop, tapeBrush)
-        // Fine white tape-length marks printed along the left side.
-        val tickCount = 11
-        for (index in 0 until tickCount) {
-            val y = size.height * (0.32f + index * 0.062f)
-            val tickWidth = if (index % 5 == 0) size.width * 0.25f else size.width * 0.13f
+        drawPath(
+            upperSpool,
+            Brush.verticalGradient(
+                colors = listOf(Color(0xFF17191A), Color(0xFF514943), Color(0xFF292725)),
+                startY = top,
+                endY = top + innerHeight * 0.43f
+            )
+        )
+        val lowerSpool = Path().apply {
+            moveTo(left, bottom - innerHeight * 0.31f)
+            quadraticTo(w * 0.5f, bottom - innerHeight * 0.43f, right, bottom - innerHeight * 0.31f)
+            lineTo(right, bottom)
+            lineTo(left, bottom)
+            close()
+        }
+        drawPath(
+            lowerSpool,
+            Brush.verticalGradient(
+                colors = listOf(Color(0xFF292725), Color(0xFF514943), Color(0xFF17191A)),
+                startY = bottom - innerHeight * 0.43f,
+                endY = bottom
+            )
+        )
+
+        // The loose magnetic tape between the reels: a curved, translucent grey-blue strip.
+        val exposedTape = Path().apply {
+            moveTo(left, top + innerHeight * 0.32f)
+            quadraticTo(w * 0.5f, top + innerHeight * 0.43f, right, top + innerHeight * 0.32f)
+            lineTo(right, bottom - innerHeight * 0.32f)
+            quadraticTo(w * 0.5f, bottom - innerHeight * 0.43f, left, bottom - innerHeight * 0.32f)
+            close()
+        }
+        drawPath(
+            exposedTape,
+            Brush.verticalGradient(
+                colors = listOf(Color(0xFF66777A), Color(0xFFB2BFC0), Color(0xFF718185)),
+                startY = top + innerHeight * 0.3f,
+                endY = bottom - innerHeight * 0.3f
+            )
+        )
+        drawPath(
+            exposedTape,
+            color = Color(0xFF18252B).copy(alpha = 0.55f),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx())
+        )
+
+        // Fine horizontal texture on the wound tape and soft reflections on the glass.
+        for (index in 0..18) {
+            val y = top + innerHeight * (0.04f + index * 0.051f)
             drawLine(
-                color = Color(0xFFE9E6E7),
-                start = androidx.compose.ui.geometry.Offset(size.width * 0.035f, y),
-                end = androidx.compose.ui.geometry.Offset(size.width * 0.035f + tickWidth, y),
-                strokeWidth = if (index % 5 == 0) 2.dp.toPx() else 1.4.dp.toPx()
+                color = Color(0xFFCBD0CB).copy(alpha = if (index % 3 == 0) 0.13f else 0.055f),
+                start = androidx.compose.ui.geometry.Offset(left + innerWidth * 0.06f, y),
+                end = androidx.compose.ui.geometry.Offset(right - innerWidth * 0.08f, y),
+                strokeWidth = 0.7.dp.toPx()
             )
         }
+
+        // Narrow guide rail and tiny tape-position marks on the right, like the reference.
+        drawRect(
+            brush = Brush.horizontalGradient(
+                colors = listOf(Color(0xFF101A20), Color(0xFF9BA4A1), Color(0xFF263239))
+            ),
+            topLeft = androidx.compose.ui.geometry.Offset(right - w * 0.075f, top),
+            size = androidx.compose.ui.geometry.Size(w * 0.075f, innerHeight)
+        )
+        for (index in 0..5) {
+            val y = top + innerHeight * (0.08f + index * 0.168f)
+            drawLine(
+                color = Color(0xFFB6A88D).copy(alpha = 0.75f),
+                start = androidx.compose.ui.geometry.Offset(right - w * 0.07f, y),
+                end = androidx.compose.ui.geometry.Offset(right - w * 0.012f, y),
+                strokeWidth = 1.dp.toPx()
+            )
+        }
+
+        // Beveled inner edge and a narrow highlight along the left side.
+        drawRoundRect(
+            color = Color(0xFF050A0F),
+            topLeft = androidx.compose.ui.geometry.Offset(left, top),
+            size = androidx.compose.ui.geometry.Size(innerWidth, innerHeight),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2.dp.toPx())
+        )
+        drawLine(
+            color = Color.White.copy(alpha = 0.18f),
+            start = androidx.compose.ui.geometry.Offset(left + 1.dp.toPx(), top + 2.dp.toPx()),
+            end = androidx.compose.ui.geometry.Offset(left + 1.dp.toPx(), bottom - 2.dp.toPx()),
+            strokeWidth = 1.dp.toPx()
+        )
     }
 }
 
