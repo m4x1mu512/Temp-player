@@ -374,6 +374,8 @@ private fun CassetteWindow(track: Track, isPlaying: Boolean, modifier: Modifier 
                     Modifier.weight(0.26f)
                         .fillMaxWidth(0.58f)
                         .aspectRatio(13f / 26f)
+                        // Stretch only the window vertically; reel layout and horizontal size stay fixed.
+                        .graphicsLayer { scaleY = 1.25f }
                         .align(Alignment.CenterHorizontally)
                 )
                 CassetteReel(isPlaying, Modifier.fillMaxWidth().weight(0.37f))
