@@ -369,14 +369,14 @@ private fun CassetteWindow(track: Track, isPlaying: Boolean, modifier: Modifier 
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
-                CassetteReel(isPlaying, Modifier.fillMaxWidth().weight(0.34f))
+                CassetteReel(isPlaying, Modifier.fillMaxWidth().weight(0.41f))
                 CassetteTape(
-                    Modifier.weight(0.32f)
+                    Modifier.weight(0.18f)
                         .fillMaxHeight()
                         .fillMaxWidth(0.58f)
                         .align(Alignment.CenterHorizontally)
                 )
-                CassetteReel(isPlaying, Modifier.fillMaxWidth().weight(0.34f))
+                CassetteReel(isPlaying, Modifier.fillMaxWidth().weight(0.41f))
             }
 
             // Branding and molded inspection holes on the right-hand strip.
@@ -590,7 +590,7 @@ private fun CassetteReel(isPlaying: Boolean, modifier: Modifier = Modifier) {
 @Composable
 private fun ReelDrawing(rotation: Float, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier.aspectRatio(1f)) {
-        val radius = size.minDimension * 0.34f
+        val radius = size.minDimension * 0.29f
         val center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
         drawCircle(
             brush = Brush.radialGradient(
