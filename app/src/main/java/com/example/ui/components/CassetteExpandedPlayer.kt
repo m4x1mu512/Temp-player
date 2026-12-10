@@ -369,9 +369,14 @@ private fun CassetteWindow(track: Track, isPlaying: Boolean, modifier: Modifier 
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
-                CassetteReel(isPlaying, Modifier.fillMaxWidth().weight(0.41f))
-                CassetteTape(Modifier.fillMaxWidth().weight(0.18f))
-                CassetteReel(isPlaying, Modifier.fillMaxWidth().weight(0.41f))
+                CassetteReel(isPlaying, Modifier.fillMaxWidth().weight(0.34f))
+                CassetteTape(
+                    Modifier.weight(0.32f)
+                        .fillMaxHeight()
+                        .fillMaxWidth(0.58f)
+                        .align(Alignment.CenterHorizontally)
+                )
+                CassetteReel(isPlaying, Modifier.fillMaxWidth().weight(0.34f))
             }
 
             // Branding and molded inspection holes on the right-hand strip.
