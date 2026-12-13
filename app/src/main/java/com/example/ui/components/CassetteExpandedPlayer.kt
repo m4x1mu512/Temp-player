@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -349,7 +350,7 @@ private fun CassetteWindow(track: Track, isPlaying: Boolean, modifier: Modifier 
                     softWrap = false,
                     overflow = TextOverflow.Clip,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.width(maxHeight).graphicsLayer { rotationZ = 270f }
+                    modifier = Modifier.requiredWidth(maxHeight).graphicsLayer { rotationZ = 270f }
                 )
                 Text(
                     "A",
