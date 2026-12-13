@@ -334,10 +334,12 @@ private fun CassetteWindow(track: Track, isPlaying: Boolean, modifier: Modifier 
                 Box(Modifier.align(Alignment.CenterStart).fillMaxHeight().width(4.dp).background(Color(0xFFE52C20)))
                 Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(4.dp).background(Color(0xFFE52C20)))
                 val cassetteLabel = "${track.artist} — ${track.title}"
+                // The rotated label uses the full height of the cream paper area.
+                // Shrink the type for long artist/title combinations instead of clipping the text.
                 val labelFontSize = (
-                    maxHeight.value * 0.86f /
-                        (cassetteLabel.length.coerceAtLeast(1) * 0.52f)
-                    ).coerceIn(5.5f, 10f).sp
+                    maxHeight.value * 0.92f /
+                        (cassetteLabel.length.coerceAtLeast(1) * 0.58f)
+                    ).coerceIn(3.5f, 10f).sp
                 Text(
                     text = cassetteLabel,
                     color = Color(0xFF17191A),
