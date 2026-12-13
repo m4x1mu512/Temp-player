@@ -388,35 +388,44 @@ private fun CassetteWindow(track: Track, isPlaying: Boolean, modifier: Modifier 
                 CassetteReel(isPlaying, Modifier.fillMaxWidth().weight(0.37f))
             }
 
-            // Branding and molded inspection holes on the right-hand strip.
-            Column(
+            // Branding stays at the top; the inspection-hole group is centered vertically.
+            Box(
                 Modifier.weight(0.72f).fillMaxHeight()
-                    .padding(start = 5.dp, top = 10.dp, bottom = 10.dp),
-                verticalArrangement = Arrangement.SpaceEvenly,
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .padding(start = 5.dp, top = 10.dp, bottom = 10.dp)
             ) {
-                Text("TDK", color = Color(0xFFE1E7E8), fontSize = 11.sp, fontWeight = FontWeight.Black)
-                Text(
-                    "NORMAL BIAS 120µs • EQ A90",
-                    color = Color(0xFFD8E0E2),
-                    fontSize = 5.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.graphicsLayer { rotationZ = 270f }
-                )
-                repeat(2) {
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFF03080C))
-                        .border(1.dp, Color(0xFF52616A), CircleShape))
+                Column(
+                    Modifier.align(Alignment.TopCenter),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("TDK", color = Color(0xFFE1E7E8), fontSize = 11.sp, fontWeight = FontWeight.Black)
+                    Text(
+                        "NORMAL BIAS 120µs • EQ A90",
+                        color = Color(0xFFD8E0E2),
+                        fontSize = 5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.graphicsLayer { rotationZ = 270f }
+                    )
                 }
-                Box(
-                    Modifier.size(24.dp).clip(RoundedCornerShape(2.dp))
-                        .background(Color(0xFF070D12))
-                        .border(2.dp, Color(0xFF77828A), RoundedCornerShape(2.dp))
-                )
-                repeat(2) {
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFF03080C))
-                        .border(1.dp, Color(0xFF52616A), CircleShape))
+                Column(
+                    Modifier.align(Alignment.Center),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    repeat(2) {
+                        Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFF03080C))
+                            .border(1.dp, Color(0xFF52616A), CircleShape))
+                    }
+                    Box(
+                        Modifier.size(24.dp).clip(RoundedCornerShape(2.dp))
+                            .background(Color(0xFF070D12))
+                            .border(2.dp, Color(0xFF77828A), RoundedCornerShape(2.dp))
+                    )
+                    repeat(2) {
+                        Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFF03080C))
+                            .border(1.dp, Color(0xFF52616A), CircleShape))
+                    }
                 }
             }
         }
