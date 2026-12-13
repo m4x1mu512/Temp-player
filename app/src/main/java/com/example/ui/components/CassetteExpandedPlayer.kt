@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -345,7 +346,8 @@ private fun CassetteWindow(track: Track, isPlaying: Boolean, modifier: Modifier 
                     text = cassetteLabel,
                     color = Color(0xFF17191A),
                     fontSize = labelFontSize,
-                    fontWeight = FontWeight.Medium,
+                    fontFamily = FontFamily.Cursive,
+                    fontWeight = FontWeight.Normal,
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Clip,
