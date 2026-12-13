@@ -359,9 +359,9 @@ private fun CassetteWindow(track: Track, isPlaying: Boolean, modifier: Modifier 
                 Text(
                     "A",
                     color = Color(0xFF17191A),
-                    fontSize = 15.sp,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.align(Alignment.BottomCenter)
+                    modifier = Modifier.align(Alignment.BottomCenter).graphicsLayer { rotationZ = 270f }
                 )
             }
 
