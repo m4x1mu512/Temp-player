@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.data.model.Track
 import kotlinx.coroutines.flow.StateFlow
 
@@ -346,7 +348,7 @@ private fun CassetteWindow(track: Track, isPlaying: Boolean, modifier: Modifier 
                     text = cassetteLabel,
                     color = Color(0xFF17191A),
                     fontSize = labelFontSize,
-                    fontFamily = FontFamily.Cursive,
+                    fontFamily = FontFamily(Font(R.font.neucha)),
                     fontWeight = FontWeight.Normal,
                     maxLines = 1,
                     softWrap = false,
