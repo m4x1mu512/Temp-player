@@ -55,4 +55,28 @@ class PlayerVolumeCoordinatorTest {
             0.0001f
         )
     }
+
+    @Test
+    fun `ducking multiplies and a broken duck is ignored`() {
+        assertEquals(
+            0.2f,
+            PlayerVolumeCoordinator.calculateOutputVolume(
+                replayGain = 1f,
+                crossfade = 1f,
+                transition = 1f,
+                duck = 0.2f
+            ),
+            0.0001f
+        )
+        assertEquals(
+            0.5f,
+            PlayerVolumeCoordinator.calculateOutputVolume(
+                replayGain = 0.5f,
+                crossfade = 1f,
+                transition = 1f,
+                duck = Float.NaN
+            ),
+            0.0001f
+        )
+    }
 }
