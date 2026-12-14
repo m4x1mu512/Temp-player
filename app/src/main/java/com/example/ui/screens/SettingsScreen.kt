@@ -68,6 +68,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import com.example.BuildConfig
 import com.example.TrackMoveLogger
 import com.example.service.PlaybackDiagnostics
 import androidx.compose.runtime.Composable
@@ -1152,7 +1153,7 @@ fun SettingsScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Версия 1.0.0",
+                        text = "Версия ${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
