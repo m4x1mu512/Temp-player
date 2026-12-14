@@ -1,8 +1,16 @@
 package com.example.service
 
 import android.content.Context
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 import java.io.File
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Служебный журнал воспроизведения, который переживает и саму поломку, и момент выгрузки.
@@ -15,8 +23,13 @@ import java.io.File
  */
 object PlaybackDiagnostics {
 
-    /** Идентификатор сборки: по нему видно, какая версия приложения дала журнал. */
-    const val BUILD_ID = "koda2-notification-diag-2026-12-02"
+    /**
+     * Идентификатор сборки: по нему видно, какая версия приложения дала журнал.
+     * Заполняется в [init] из PackageManager; до инициализации - "unknown".
+     */
+    @Volatile
+    var BUILD_ID: String = "unknown"
+        private set
 
     private const val TAG = "TempPlayer"
     private const val FILE_NAME = "playback_diag.txt"
@@ -25,29 +38,71 @@ object PlaybackDiagnostics {
     @Volatile
     private var target: File? = null
 
+    /**
+     * Single background writer: [log] is called from the main thread (position tracking,
+     * service lifecycle), and appending/trimming the file must never block the caller.
+     * The bounded queue keeps a stuck disk from growing memory without limit.
+     */
+    private val writerThreadNumber = AtomicInteger()
+    private val writer = ThreadPoolExecutor(
+        1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(256),
+        ThreadFactory { task ->
+            Thread(task, "PlaybackDiagnostics-" + writerThreadNumber.incrementAndGet()).apply { isDaemon = true }
+        },
+        ThreadPoolExecutor.DiscardOldestPolicy()
+    )
+
     fun init(context: Context) {
         val appContext = context.applicationContext
         synchronized(this) {
             if (target == null) {
                 target = File(appContext.filesDir, FILE_NAME)
+                BUILD_ID = readVersion(appContext)
             }
         }
         log("build=$BUILD_ID")
     }
 
+    private fun readVersion(context: Context): String {
+        return try {
+            val pm = context.packageManager
+            val packageInfo: PackageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(context.packageName, 0)
+            }
+            val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                packageInfo.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                packageInfo.versionCode.toLong()
+            }
+            "${packageInfo.versionName} (${versionCode})"
+        } catch (_: Exception) {
+            "unknown"
+        }
+    }
+
     fun log(message: String) {
         val file = target ?: return
         try {
-            synchronized(this) {
-                file.appendText("${System.currentTimeMillis()} $message\n")
-                if (file.length() > MAX_BYTES) {
-                    val bytes = file.readBytes()
-                    val from = (bytes.size - MAX_BYTES / 2).coerceAtLeast(0)
-                    file.writeBytes(bytes.copyOfRange(from, bytes.size))
+            writer.execute {
+                try {
+                    synchronized(this) {
+                        file.appendText("${System.currentTimeMillis()} $message\n")
+                        if (file.length() > MAX_BYTES) {
+                            val bytes = file.readBytes()
+                            val from = (bytes.size - MAX_BYTES / 2).coerceAtLeast(0)
+                            file.writeBytes(bytes.copyOfRange(from, bytes.size))
+                        }
+                    }
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Не удалось записать журнал воспроизведения: ${t.message}")
                 }
             }
-        } catch (t: Throwable) {
-            Log.w(TAG, "Не удалось записать журнал воспроизведения: ${t.message}")
+        } catch (_: Exception) {
+            // A saturated diagnostic queue must never affect playback.
         }
     }
 
