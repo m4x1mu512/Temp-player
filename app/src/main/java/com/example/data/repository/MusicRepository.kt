@@ -176,7 +176,7 @@ class MusicRepository(
 
         // Keep both SAF-relative locations and legacy filesystem paths. On Android 10+
         // MediaStore's RELATIVE_PATH + VOLUME_NAME is more reliable than DATA, whose path
-        // representation can differ between storage providers and Android women's versions.
+        // representation can differ between storage providers and Android versions.
         val selectedFolderRelativePaths = folderUris.mapNotNull { rawUri ->
             try {
                 val documentId = DocumentsContract.getTreeDocumentId(Uri.parse(rawUri))
