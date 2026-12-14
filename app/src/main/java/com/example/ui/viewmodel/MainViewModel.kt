@@ -24,10 +24,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
@@ -128,7 +128,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeMusicFolder(uri: String) {
         viewModelScope.launch {
-            settingsDataStore.saveMusicFolders(musicFolders.value.filterNot { it == uri })
+            val updated = musicFolders.value.filter { it != uri }
+            settingsDataStore.saveMusicFolders(updated)
         }
     }
 
@@ -272,9 +273,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // redundant combine(searchQuery) — three full passes over the library on every emission,
     // even when the visible tab never rendered two of them.
     private data class LibraryGroups(
-        val folders: Map<String, List<Track>> = emptyMap(),
-        val artists: Map<String, List<Track>> = emptyMap(),
-        val albums: Map<String, List<Track>> = emptyMap()
+        val folders: Map<String, List<Track>>,
+        val artists: Map<String, List<Track>>,
+        val albums: Map<String, List<Track>>
     )
 
     private val libraryGroups: StateFlow<LibraryGroups> = displayedTracks
@@ -443,11 +444,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 val favs = if (favoriteTracks.value.isNotEmpty()) favoriteTracks.value else repository.favoriteTracks.first()
                 if (favs.isNotEmpty()) {
-                    val sortedFavs = sortTrackList(favs, order)
-                    val sortedFavIds = sortedFavs.map { it.id }
-                    _inMemoryFavoriteOrder.value = sortedFavIds
-                    settingsDataStore.saveCachedFavoritesOrder(sortedFavIds)
-                    repository.reorderFavorites(sortedFavIds)
+                    val sortedIds = sortTrackList(favs, order).map { it.id }
+                    _inMemoryFavoriteOrder.value = sortedIds
+                    settingsDataStore.saveCachedFavoritesOrder(sortedIds)
+                    repository.reorderFavorites(sortedIds)
                 }
 
                 val currentPlaylists = repository.playlists.first()
@@ -455,10 +455,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val plTracks = repository.getTracksForPlaylist(pl.id).first()
                     if (plTracks.isNotEmpty()) {
                         val sortedPlTracks = sortTrackList(plTracks, order)
-                        val sortedPlIds = sortedPlTracks.map { it.id }
-                        _inMemoryPlaylistOrder.getOrPut(pl.id) { MutableStateFlow(null) }.value = sortedPlIds
-                        settingsDataStore.saveCachedPlaylistOrder(pl.id, sortedPlIds)
-                        repository.reorderPlaylistTracks(pl.id, sortedPlIds)
+                        val sortedIds = sortedPlTracks.map { it.id }
+                        _inMemoryPlaylistOrder.getOrPut(pl.id) { MutableStateFlow(null) }.value = sortedIds
+                        settingsDataStore.saveCachedPlaylistOrder(pl.id, sortedIds)
+                        repository.reorderPlaylistTracks(pl.id, sortedIds)
                     }
                 }
             } catch (e: Exception) {
@@ -619,9 +619,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun renamePlaylist(id: Long, newName: String) {
         viewModelScope.launch {
-            if (newName.isNotBlank()) {
-                repository.renamePlaylist(id, newName)
-            }
+            repository.renamePlaylist(id, newName)
         }
     }
 
@@ -650,15 +648,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun removeTrackFromPlaylist(playlistId: Long, trackId: Long) {
         viewModelScope.launch {
             repository.removeTrackFromPlaylist(playlistId, trackId)
-            val memFlow = _inMemoryPlaylistOrder.getOrPut(playlistId) {
-                MutableStateFlow(settingsDataStore.getInitialPlaylistOrder(playlistId).ifEmpty { null })
-            }
-            val currentOrder = memFlow.value
-            if (currentOrder != null && currentOrder.contains(trackId)) {
-                val newOrder = currentOrder.filter { it != trackId }
-                memFlow.value = newOrder
-                settingsDataStore.saveCachedPlaylistOrder(playlistId, newOrder)
-            }
         }
     }
 
@@ -738,16 +727,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun movePlaylistTrack(playlistId: Long, fromIndex: Int, toIndex: Int) {
-        val flow = getPlaylistTracks(playlistId)
-        val current = flow.value.toMutableList()
-        if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
-        val item = current.removeAt(fromIndex)
-        current.add(toIndex, item)
-        val newIds = current.map { it.id }
-        _inMemoryPlaylistOrder.getOrPut(playlistId) { MutableStateFlow(null) }.value = newIds
-        // Commit the new order to the local cache immediately so it survives process restarts.
-        settingsDataStore.saveCachedPlaylistOrder(playlistId, newIds)
         viewModelScope.launch {
+            val flow = getPlaylistTracks(playlistId)
+            val current = flow.value.toMutableList()
+            if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return@launch
+            val item = current.removeAt(fromIndex)
+            current.add(toIndex, item)
+            val newIds = current.map { it.id }
+            _inMemoryPlaylistOrder.getOrPut(playlistId) { MutableStateFlow(null) }.value = newIds
+            // Commit the new order to the local cache immediately so it survives process restarts.
+            settingsDataStore.saveCachedPlaylistOrder(playlistId, newIds)
             playlistOrderSaveMutex.withLock {
                 try {
                     // A second drag may finish before the previous database write starts.
@@ -763,16 +752,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun moveFavoriteTrack(fromIndex: Int, toIndex: Int) {
-        val current = favoriteTracks.value.toMutableList()
-        if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
-        val item = current.removeAt(fromIndex)
-        current.add(toIndex, item)
-        val newIds = current.map { it.id }
-        _inMemoryFavoriteOrder.value = newIds
-        // Persist the visible order immediately; serialize database writes so a
-        // previous drag cannot overwrite a newer order.
-        settingsDataStore.saveCachedFavoritesOrder(newIds)
         viewModelScope.launch {
+            val current = favoriteTracks.value.toMutableList()
+            if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return@launch
+            val item = current.removeAt(fromIndex)
+            current.add(toIndex, item)
+            val newIds = current.map { it.id }
+            _inMemoryFavoriteOrder.value = newIds
+            // Persist the visible order immediately; serialize database writes so a
+            // previous drag cannot overwrite a newer order.
+            settingsDataStore.saveCachedFavoritesOrder(newIds)
             favoriteOrderSaveMutex.withLock {
                 try {
                     val latestIds = _inMemoryFavoriteOrder.value ?: newIds
@@ -786,16 +775,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun moveAllTracksTrack(fromIndex: Int, toIndex: Int) {
-        val current = allTracksOrdered.value.toMutableList()
-        if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
-        val item = current.removeAt(fromIndex)
-        current.add(toIndex, item)
-        val newIds = current.map { it.id }
-        _inMemoryAllTracksOrder.value = newIds
         viewModelScope.launch {
+            val current = allTracksOrdered.value.toMutableList()
+            if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return@launch
+            val item = current.removeAt(fromIndex)
+            current.add(toIndex, item)
+            val newIds = current.map { it.id }
+            _inMemoryAllTracksOrder.value = newIds
             allTracksOrderSaveMutex.withLock {
                 try {
-                    // A fast second drag must not be overwritten by a slower earlier save.
                     val latestIds = _inMemoryAllTracksOrder.value ?: newIds
                     settingsDataStore.saveCustomAllTracksOrder(latestIds)
                 } catch (e: Exception) {
@@ -1007,12 +995,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _inMemoryPlaylistOrder.values.forEach { it.value = null }
             playbackManager.cancelSleepTimer()
             playbackManager.setRepeatMode(RepeatMode.OFF)
+            playbackManager.setShuffle(false)
             playbackManager.setEqualizerPreset(EqualizerPreset.FLAT)
             playbackManager.setEqualizerEnabled(true)
             playbackManager.setReplayGainEnabled(true)
             playbackManager.setCrossfadeEnabled(true)
             playbackManager.setCrossfadeDurationSeconds(4)
             playbackManager.visualizerController.updateConfig(32, 1.0f)
+            playbackManager.resetAudioEffects()
+            // Speed/pitch last: their setters schedule a debounced persist that reads the
+            // current values when it runs, so it must not resurrect the pre-reset speed.
+            playbackManager.resetPlaybackSpeedAndPitch()
         }
     }
 
