@@ -204,7 +204,7 @@ class PlaybackManager private constructor(private val context: Context) {
      * Stable identity for every occurrence in the queue.
      *
      * Entry ids are matched by media id, not by the whole Track object: editing a track's
-     * metadata replaces the object so must not change the row's identity, otherwise a
+     * metadata replaces the object but must not change the row's identity, otherwise a
      * pending "remove this row" action would silently target nothing.
      */
     private fun reconcileQueueEntryIds(tracks: List<Track>): List<Long> {
@@ -1846,7 +1846,7 @@ class PlaybackManager private constructor(private val context: Context) {
 
     /**
      * MediaStore/ID3 durations routinely differ from ExoPlayer's by tens of milliseconds.
-     * Rewriting the row for such a difference invalidated the tracks table on every track
+     * Rewriting the row for such a difference invalidates the tracks table on every track
      * start, which made the whole library re-filter and recompose while the user was
      * scrolling. Only persist a genuinely different duration.
      */
@@ -1887,7 +1887,7 @@ class PlaybackManager private constructor(private val context: Context) {
 
         var sampleRate = audioFormat?.sampleRate ?: 0
         if (sampleRate <= 0) sampleRate = visualizerController.getCurrentSampleRate()
-        if (sampleScale(sampleRate) <= 0) sampleRate = currentSpecs.sampleRateHz
+        if (sampleRate <= 0) sampleRate = currentSpecs.sampleRateHz
 
         var bitrateKbps = if ((audioFormat?.bitrate ?: 0) > 0) audioFormat!!.bitrate / 1000 else currentSpecs.bitrateKbps
         var channels = if ((audioFormat?.channelCount ?: 0) > 0) audioFormat!!.channelCount else visualizerController.getCurrentChannelCount()
@@ -1905,8 +1905,6 @@ class PlaybackManager private constructor(private val context: Context) {
             isLossless = isLossless
         )
     }
-
-    private fun sampleScale(value: Int): Int = value
 
     private fun detectFormat(track: Track, sampleMimeType: String? = null): String {
         sampleMimeType?.let { mime ->
