@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
@@ -128,6 +129,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeMusicFolder(uri: String) {
         viewModelScope.launch {
+            // Release the persisted SAF grant best-effort, otherwise removed folders keep
+            // their grants forever (the system only allows a limited number per package).
+            // Providers may have granted read-only, so fall back to releasing READ alone.
+            val resolver = getApplication<Application>().contentResolver
+            try {
+                resolver.releasePersistableUriPermission(
+                    Uri.parse(uri),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            } catch (_: Exception) {
+                try {
+                    resolver.releasePersistableUriPermission(
+                        Uri.parse(uri),
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                } catch (_: Exception) {
+                }
+            }
             settingsDataStore.saveMusicFolders(musicFolders.value.filterNot { it == uri })
         }
     }
@@ -435,11 +454,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     settingsDataStore.saveCustomAllTracksOrder(sortedIds)
                 }
 
-                val queue = playbackManager.queue.value
-                if (queue.isNotEmpty()) {
-                    val sortedQueue = sortTrackList(queue, order)
-                    playbackManager.setQueue(sortedQueue)
-                }
+                // Deliberately NOT re-sorting the playback queue here: changing the
+                // library display sort must not silently reorder what the user arranged
+                // to play next.
 
                 val favs = if (favoriteTracks.value.isNotEmpty()) favoriteTracks.value else repository.favoriteTracks.first()
                 if (favs.isNotEmpty()) {
@@ -716,6 +733,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun addToQueue(track: Track) {
         val queue = playbackManager.queue.value.toMutableList()
         queue.add(track)
+        playbackManager.setQueue(queue)
+    }
+
+    fun addTracksToQueue(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        val queue = playbackManager.queue.value.toMutableList()
+        queue.addAll(tracks)
         playbackManager.setQueue(queue)
     }
 
