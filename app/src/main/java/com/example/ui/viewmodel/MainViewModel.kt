@@ -604,7 +604,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 repository.toggleFavorite(trackId)
             } catch (e: Exception) {
                 _favoriteIds.value = currentSet
-                playbackManager.updateTrackFavorite(trackId, !isCurrentlyFav)
+                playbackManager.updateTrackFavorite(trackId, isCurrentlyFav)
             }
         }
     }
@@ -690,7 +690,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private val playlistTracksCache = mutableMapOf<Long, StateFlow<List<Track>>>()
-    private val _inMemoryPlaylistOrder = mutableMapOf<Long, MutableStateFlow<List<Long>?>>
+    private val _inMemoryPlaylistOrder = mutableMapOf<Long, MutableStateFlow<List<Long>?>>()
 
     fun getPlaylistTracks(playlistId: Long): StateFlow<List<Track>> {
         return playlistTracksCache.getOrPut(playlistId) {
