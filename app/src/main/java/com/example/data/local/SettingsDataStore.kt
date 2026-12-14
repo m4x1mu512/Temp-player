@@ -19,7 +19,6 @@ import com.example.data.model.ReverbPreset
 import com.example.data.model.SortOrder
 import com.example.data.model.ThemeMode
 import com.example.data.model.VisualizerMode
-import java.io.File
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -40,17 +39,13 @@ class SettingsDataStore(private val context: Context) {
         private const val KEY_CACHED_LAST_POSITION = "cached_last_position"
         private const val KEY_CACHED_SORT_ORDER = "cached_sort_order"
 
-        private const val MAX_MIGRATION_READ_BYTES = 512 * 1024
-        private const val VALUE_SCAN_WINDOW = 64
-
         /**
-         * Legacy migration path for installs that predate the SharedPreferences cache.
-         *
-         * The DataStore file is protobuf, so a plain substring scan over the whole file is
-         * wrong: "DARK" also occurs as the MiniPlayerBgMode/ReverbPreset value stored in the
-         * same file, which handed light-theme users a dark startup flash and then cached that
-         * wrong answer. Locate the value only in the bytes that directly follow the
-         * "theme_mode" key instead.
+         * Synchronous startup read, called from MainActivity.onCreate and from ViewModel
+         * initialisers on the main thread. It must stay cheap: reading the raw DataStore
+         * protobuf file here (an earlier version substring-scanned up to 512 KB of it for
+         * the theme key) blocked first frame on disk IO. The SharedPreferences cache covers
+         * restarts; a legacy install without a cache simply starts with SYSTEM and the
+         * themeModeFlow resolves the stored DataStore value as soon as it emits.
          */
         fun getInitialThemeMode(context: Context): ThemeMode {
             val prefs = context.getSharedPreferences(PREFS_CACHE_NAME, Context.MODE_PRIVATE)
@@ -62,30 +57,6 @@ class SettingsDataStore(private val context: Context) {
                     ThemeMode.SYSTEM
                 }
             }
-
-            try {
-                val dataStoreFile = File(context.filesDir, "datastore/temp_settings.preferences_pb")
-                if (dataStoreFile.exists() && dataStoreFile.length() in 1..MAX_MIGRATION_READ_BYTES) {
-                    val content = dataStoreFile.readBytes().toString(Charsets.ISO_8859_1)
-                    val keyIndex = content.indexOf("theme_mode")
-                    if (keyIndex >= 0) {
-                        // A protobuf string entry stores the value right after its key, so the
-                        // enum name can only appear in the few bytes that follow it.
-                        val end = minOf(content.length, keyIndex + "theme_mode".length + VALUE_SCAN_WINDOW)
-                        val valueRegion = content.substring(keyIndex, end)
-                        val detected = when {
-                            valueRegion.contains("DARK") -> ThemeMode.DARK
-                            valueRegion.contains("LIGHT") -> ThemeMode.LIGHT
-                            valueRegion.contains("SYSTEM") -> ThemeMode.SYSTEM
-                            else -> null
-                        }
-                        if (detected != null) {
-                            saveCachedThemeMode(context, detected)
-                            return detected
-                        }
-                    }
-                }
-            } catch (_: Exception) {}
 
             return ThemeMode.SYSTEM
         }
