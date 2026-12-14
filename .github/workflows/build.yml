@@ -67,13 +67,18 @@ jobs:
       # Room writes schema snapshots to app/schemas/ during compilation. Upload
       # them so the generated file can be committed to the repo (needed as the
       # reference for future migrations now that destructive fallback is gone).
+      - name: Print generated Room schemas
+        if: always()
+        run: |
+          find app/schemas -type f -print || true
+          ls -R app/schemas || true
       - name: Upload Room schemas
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: room-schemas
           if-no-files-found: ignore
-          path: app/schemas/
+          path: app/schemas/**
 
       # Generate a disposable CI-only signing key. It is never used for Play
       # uploads and is not retained as a repository secret or artifact.
