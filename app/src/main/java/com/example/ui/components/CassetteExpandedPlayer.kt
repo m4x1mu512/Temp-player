@@ -794,7 +794,7 @@ private fun CassetteHeadPanel(modifier: Modifier = Modifier) {
                     color = Color.Black.copy(alpha = 0.16f),
                     start = Offset(ribX + 0.8.dp.toPx(), 0f),
                     end = Offset(ribX + 0.8.dp.toPx(), h),
-                    strokeWidth = 0.6.dp.toPx()
+                    strokeWidth = 0.7.dp.toPx()
                 )
                 ribX += ribStep
             }
@@ -1050,14 +1050,9 @@ private fun CassetteTape(progress: Float, modifier: Modifier = Modifier) {
             path = exposedTape,
             brush = Brush.verticalGradient(
                 colors = listOf(Color(0xFF7E8B8C), Color(0xFFC3CCCA), Color(0xFF8A9595)),
-                startY = top,
-                endY = bottom
+                startY = exposedTopY,
+                endY = exposedBottomY
             )
-        )
-        drawPath(
-            path = exposedTape,
-            color = Color(0xFF18252B).copy(alpha = 0.45f),
-            style = Stroke(width = 1.dp.toPx())
         )
         drawPath(
             path = exposedTape,
@@ -1306,7 +1301,7 @@ private fun DrawScope.drawCassetteScrewAt(center: Offset, radius: Float, rotatio
         startAngle = -150f,
         sweepAngle = 80f,
         useCenter = false,
-        topLeft = Offset(center.x - radius * 0.35f, center.y - radius * 0.35f),
+        topLeft = Offset(center.x - radius * 0.78f, center.y - radius * 0.78f),
         size = Size(radius * 1.56f, radius * 1.56f),
         style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
     )
@@ -1339,8 +1334,8 @@ private fun DrawScope.drawCassetteScrewAt(center: Offset, radius: Float, rotatio
         )
         drawLine(
             color = Color.White.copy(alpha = 0.18f),
-            start = Offset(center.x + crossWidth * 0.75f, center.y + crossWidth * 0.75f),
-            end = Offset(center.x + crossWidth * 0.75f, center.y + crossWidth * 0.75f),
+            start = Offset(center.x + crossWidth * 0.75f, center.y - crossRadius),
+            end = Offset(center.x + crossWidth * 0.75f, center.y + crossRadius),
             strokeWidth = crossWidth * 0.35f,
             cap = StrokeCap.Round
         )
@@ -1419,9 +1414,9 @@ private fun DrawScope.drawCassetteShellTexture() {
         val scratchAlpha = 0.03f + rnd.nextFloat() * 0.05f
         drawLine(
             color = if (rnd.nextBoolean()) {
-                Color(0xFF8A8171).copy(alpha = scratchAlpha)
+                Color.White.copy(alpha = scratchAlpha)
             } else {
-                Color(0xFF5B5648).copy(alpha = scratchAlpha)
+                Color.Black.copy(alpha = scratchAlpha)
             },
             start = Offset(startX, startY),
             end = Offset(startX + length * 0.18f, startY + length),
@@ -1437,7 +1432,7 @@ private fun DrawScope.drawCassetteShellTexture() {
                 Color.Black.copy(alpha = dustAlpha)
             },
             radius = 0.4.dp.toPx() + rnd.nextFloat() * 0.8.dp.toPx(),
-            center = Offset(rnd.nextFloat() * w, rnd.nextFloat() * h)
+            center = Offset(rnd.nextFloat() * size.width, rnd.nextFloat() * size.height)
         )
     }
 }
