@@ -149,17 +149,41 @@ object CrashLogger {
     }
 
     /**
+     * Directory with diagnostic logs. It is the only tree exposed through FileProvider
+     * (see res/xml/file_paths.xml), so log files must live here and nowhere else.
+     * Logs written by older versions directly into filesDir are migrated on first access.
+     */
+    private fun getLogDir(context: Context): File {
+        val dir = File(context.filesDir, "logs")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    private fun logFileInLogDir(context: Context, name: String): File {
+        val target = File(getLogDir(context), name)
+        val legacy = File(context.filesDir, name)
+        if (!target.exists() && legacy.exists()) {
+            try {
+                legacy.renameTo(target)
+            } catch (_: Exception) {
+                // Migration is best-effort: a fresh log file is created on the next write.
+            }
+        }
+        return target
+    }
+
+    /**
      * Возвращает дескриптор файла crash.log во внутреннем хранилище приложения.
      */
     fun getCrashLogFile(context: Context): File {
-        return File(context.filesDir, CRASH_LOG_FILE_NAME)
+        return logFileInLogDir(context, CRASH_LOG_FILE_NAME)
     }
 
     /**
      * Возвращает дескриптор файла app_logs.txt для экспорта диагностического отчёта.
      */
     fun getExportLogFile(context: Context): File {
-        return File(context.filesDir, FULL_EXPORT_LOG_FILE_NAME)
+        return logFileInLogDir(context, FULL_EXPORT_LOG_FILE_NAME)
     }
 
     /**
@@ -419,8 +443,7 @@ object CrashLogger {
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
-                    Log.e(TAG, "Ошибка отправки crash.log", e)
-                    Toast.makeText(context, "Не удалось отправить crash.log: ${e.message}", Toast.LENGTH_LONG).show()
+                    Log.e(TAG, "Не удалось отправить crash.log: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             }
         }
