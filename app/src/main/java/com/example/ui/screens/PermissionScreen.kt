@@ -183,7 +183,7 @@ fun PermissionScreen(
                 onClick = {
                     val settingsIntent = Intent(
                         Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.fromPackage("package:" + context.packageName)
+                        Uri.parse("package:" + context.packageName)
                     )
                     context.startActivity(settingsIntent)
                 },
