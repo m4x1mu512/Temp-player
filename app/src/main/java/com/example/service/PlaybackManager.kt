@@ -115,7 +115,13 @@ class PlaybackManager private constructor(private val context: Context) {
         get() = activePlayer
 
     var onActivePlayerChanged: ((ExoPlayer) -> Unit)? = null
-    var onRequestAudioFocus: (() -> Unit)? = null
+
+    /**
+     * Requests system audio focus and returns whether it was granted. A delayed request
+     * keeps playback pending (the service resumes on AUDIOFOCUS_GAIN); a denied one must
+     * not start playback over another app.
+     */
+    var onRequestAudioFocus: (() -> Boolean)? = null
     var onUserPlaybackPauseRequested: (() -> Unit)? = null
     var onUserPlaybackStartRequested: (() -> Unit)? = null
 
@@ -198,7 +204,7 @@ class PlaybackManager private constructor(private val context: Context) {
      * Stable identity for every occurrence in the queue.
      *
      * Entry ids are matched by media id, not by the whole Track object: editing a track's
-     * metadata replaces the object but must not change the row's identity, otherwise a
+     * metadata replaces the object so must not change the row's identity, otherwise a
      * pending "remove this row" action would silently target nothing.
      */
     private fun reconcileQueueEntryIds(tracks: List<Track>): List<Long> {
@@ -842,11 +848,20 @@ class PlaybackManager private constructor(private val context: Context) {
                 _isPlaying.value = false
                 visualizerController.onPlaybackStateChanged(false)
             } else {
-                onRequestAudioFocus?.invoke()
-                player.playWhenReady = true
-                player.play()
-                _isPlaying.value = true
-                visualizerController.onPlaybackStateChanged(true)
+                val focusGranted = onRequestAudioFocus?.invoke() ?: true
+                if (focusGranted) {
+                    setDucked(false)
+                    player.playWhenReady = true
+                    player.play()
+                    _isPlaying.value = true
+                    visualizerController.onPlaybackStateChanged(true)
+                } else {
+                    // Prepared but silent until focus is granted; the service resumes
+                    // via play() on AUDIOFOCUS_GAIN when the request was only delayed.
+                    player.playWhenReady = false
+                    _isPlaying.value = false
+                    visualizerController.onPlaybackStateChanged(false)
+                }
             }
             onActivePlayerChanged?.invoke(player)
         } catch (t: Throwable) {
@@ -882,7 +897,13 @@ class PlaybackManager private constructor(private val context: Context) {
     fun play() {
         Log.d("TempPlayer", "play")
         onUserPlaybackStartRequested?.invoke()
-        onRequestAudioFocus?.invoke()
+        val focusGranted = onRequestAudioFocus?.invoke() ?: true
+        if (!focusGranted) {
+            // Focus is delayed (the service resumes on AUDIOFOCUS_GAIN) or denied:
+            // do not start playback over another app.
+            return
+        }
+        setDucked(false)
         val player = activePlayer
         val track = _currentTrack.value
         if (player == null) {
@@ -934,6 +955,17 @@ class PlaybackManager private constructor(private val context: Context) {
         visualizerController.onPlaybackStateChanged(false)
         stopPositionTracking()
         saveCurrentState()
+    }
+
+    /**
+     * Ducks (or un-ducks) both players for a transient CAN_DUCK focus loss (e.g. a
+     * navigation prompt speaking over the music). The duck is a separate coordinator
+     * factor, so ReplayGain/crossfade/EQ gains survive it unchanged.
+     */
+    fun setDucked(ducked: Boolean) {
+        val gain = if (ducked) DUCK_GAIN else 1f
+        playerA?.let { volumeCoordinator.setDuckGain(it, gain) }
+        playerB?.let { volumeCoordinator.setDuckGain(it, gain) }
     }
 
     fun stop() {
@@ -1814,7 +1846,7 @@ class PlaybackManager private constructor(private val context: Context) {
 
     /**
      * MediaStore/ID3 durations routinely differ from ExoPlayer's by tens of milliseconds.
-     * Rewriting the row for such a difference invalidates the tracks table on every track
+     * Rewriting the row for such a difference invalidated the tracks table on every track
      * start, which made the whole library re-filter and recompose while the user was
      * scrolling. Only persist a genuinely different duration.
      */
@@ -1855,7 +1887,7 @@ class PlaybackManager private constructor(private val context: Context) {
 
         var sampleRate = audioFormat?.sampleRate ?: 0
         if (sampleRate <= 0) sampleRate = visualizerController.getCurrentSampleRate()
-        if (sampleRate <= 0) sampleRate = currentSpecs.sampleRateHz
+        if (sampleScale(sampleRate) <= 0) sampleRate = currentSpecs.sampleRateHz
 
         var bitrateKbps = if ((audioFormat?.bitrate ?: 0) > 0) audioFormat!!.bitrate / 1000 else currentSpecs.bitrateKbps
         var channels = if ((audioFormat?.channelCount ?: 0) > 0) audioFormat!!.channelCount else visualizerController.getCurrentChannelCount()
@@ -1873,6 +1905,8 @@ class PlaybackManager private constructor(private val context: Context) {
             isLossless = isLossless
         )
     }
+
+    private fun sampleScale(value: Int): Int = value
 
     private fun detectFormat(track: Track, sampleMimeType: String? = null): String {
         sampleMimeType?.let { mime ->
@@ -2062,6 +2096,9 @@ class PlaybackManager private constructor(private val context: Context) {
 
         /** Window after a user seek during which a new crossfade must not be triggered. */
         private const val SEEK_CROSSFADE_SUPPRESS_MS = 1_200L
+
+        /** Output factor applied to both players while another app is ducking us. */
+        private const val DUCK_GAIN = 0.2f
 
         fun getInstance(context: Context): PlaybackManager {
             return INSTANCE ?: synchronized(this) {
