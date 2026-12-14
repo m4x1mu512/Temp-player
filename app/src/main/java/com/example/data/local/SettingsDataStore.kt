@@ -253,6 +253,31 @@ class SettingsDataStore(private val context: Context) {
         return prefs.getLong(KEY_CACHED_LAST_POSITION, 0L)
     }
 
+    /**
+     * DataStore-first variants for restore. The SharedPreferences cache is written with
+     * apply() (asynchronous disk flush), so after a process kill it can lag behind the
+     * DataStore values that were already committed; preferring it restored the previous
+     * track/position one save behind. Restore paths are suspending already, so they can
+     * read the durable store and only fall back to the cache for legacy installs.
+     */
+    suspend fun getSavedLastTrackId(): Long {
+        val stored = context.dataStore.data.first()
+        if (stored.contains(KEY_LAST_TRACK_ID)) return stored[KEY_LAST_TRACK_ID] ?: -1L
+        return getInitialLastTrackId()
+    }
+
+    suspend fun getSavedLastPosition(): Long {
+        val stored = context.dataStore.data.first()
+        if (stored.contains(KEY_LAST_POSITION)) return stored[KEY_LAST_POSITION] ?: 0L
+        return getInitialLastPosition()
+    }
+
+    suspend fun getSavedLastQueueIndex(): Int {
+        val stored = context.dataStore.data.first()
+        if (stored.contains(KEY_LAST_QUEUE_INDEX)) return stored[KEY_LAST_QUEUE_INDEX] ?: -1
+        return getInitialLastQueueIndex()
+    }
+
     val customAllTracksOrderFlow: Flow<List<Long>> = context.dataStore.data.map { preferences ->
         val raw = preferences[KEY_CUSTOM_ALL_TRACKS_ORDER] ?: ""
         if (raw.isBlank()) {
