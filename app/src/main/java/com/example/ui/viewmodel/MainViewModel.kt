@@ -546,8 +546,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         playbackManager.nextTrack()
     }
 
-    fun previousTrack(forcePrevious: Boolean = false) {
-        playbackManager.previousTrack(forcePrevious = forcePrevious)
+    /**
+     * The one previous-track action used by every player surface (all skins,
+     * mini-player, swipes). The >3s restart rule itself lives in
+     * [PlaybackManager.previousTrack] so skins cannot diverge.
+     */
+    fun previousTrack() {
+        playbackManager.previousTrack()
+    }
+
+    @Deprecated("Previous-track behaviour is unified in PlaybackManager; the force flag is ignored")
+    fun previousTrack(forcePrevious: Boolean) {
+        playbackManager.previousTrack()
     }
 
     fun seekTo(positionMs: Long) {
@@ -594,7 +604,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 repository.toggleFavorite(trackId)
             } catch (e: Exception) {
                 _favoriteIds.value = currentSet
-                playbackManager.updateTrackFavorite(trackId, isCurrentlyFav)
+                playbackManager.updateTrackFavorite(trackId, !isCurrentlyFav)
             }
         }
     }
@@ -680,7 +690,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private val playlistTracksCache = mutableMapOf<Long, StateFlow<List<Track>>>()
-    private val _inMemoryPlaylistOrder = mutableMapOf<Long, MutableStateFlow<List<Long>?>>()
+    private val _inMemoryPlaylistOrder = mutableMapOf<Long, MutableStateFlow<List<Long>?>>
 
     fun getPlaylistTracks(playlistId: Long): StateFlow<List<Track>> {
         return playlistTracksCache.getOrPut(playlistId) {
