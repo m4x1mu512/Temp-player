@@ -51,8 +51,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1453,6 +1451,7 @@ class PlaybackManager private constructor(private val context: Context) {
     fun setEqPreamp(preampMilliBels: Int) {
         _eqPreamp.value = preampMilliBels
         equalizerController.setPreamp(preampMilliBels)
+        _equalizerBands.value = equalizerController.getBands()
         scheduleEqualizerPersist()
     }
 
@@ -1758,10 +1757,14 @@ class PlaybackManager private constructor(private val context: Context) {
                 val allTracks = repository.allTracks.first()
                     .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
                 val matchingIndices = allTracks.indices.filter { allTracks[it].id == lastTrackId }
-                val targetIndex = matchingIndices.first()
-                val track = allTracks[targetIndex]
-                publishQueue(allTracks, targetIndex)
-                restoreTrackAtPosition(track, lastPos)
+                if (matchingIndices.isNotEmpty()) {
+                    val targetIndex = matchingIndices.first()
+                    val track = allTracks[targetIndex]
+                    publishQueue(allTracks, targetIndex)
+                    restoreTrackAtPosition(track, lastPos)
+                } else {
+                    restoreStandaloneTrack(lastTrackId, lastPos)
+                }
             } else if (savedQueueIds != null && savedQueueIds.isEmpty() && lastTrackId > 0L) {
                 // The queue was intentionally empty. Restore the last track for the player
                 // without populating the queue with the entire media library.
@@ -1811,7 +1814,7 @@ class PlaybackManager private constructor(private val context: Context) {
 
     /**
      * MediaStore/ID3 durations routinely differ from ExoPlayer's by tens of milliseconds.
-     * Rewriting the row for such a difference invalidated the tracks table on every track
+     * Rewriting the row for such a difference invalidates the tracks table on every track
      * start, which made the whole library re-filter and recompose while the user was
      * scrolling. Only persist a genuinely different duration.
      */
@@ -1877,8 +1880,8 @@ class PlaybackManager private constructor(private val context: Context) {
                 mime.contains("flac", ignoreCase = true) -> return "FLAC"
                 mime.contains("mpeg", ignoreCase = true) || mime.contains("mp3", ignoreCase = true) -> return "MP3"
                 mime.contains("mp4a", ignoreCase = true) || mime.contains("aac", ignoreCase = true) -> return "AAC"
-                mime.contains("wav", ignoreCase = true) || mime.contains("vorbis", ignoreCase = true) -> return "OGG"
-                mime.contains("ogg", ignoreCase = true) -> return "OGG"
+                mime.contains("wav", ignoreCase = true) || mime.contains("raw", ignoreCase = true) -> return "WAV"
+                mime.contains("ogg", ignoreCase = true) || mime.contains("vorbis", ignoreCase = true) -> return "OGG"
                 mime.contains("opus", ignoreCase = true) -> return "OPUS"
                 mime.contains("alac", ignoreCase = true) -> return "ALAC"
                 mime.contains("wma", ignoreCase = true) -> return "WMA"
