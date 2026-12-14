@@ -443,7 +443,8 @@ object CrashLogger {
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
-                    Log.e(TAG, "Не удалось отправить crash.log: ${e.message}", Toast.LENGTH_LONG).show()
+                    Log.e(TAG, "Ошибка отправки crash.log", e)
+                    Toast.makeText(context, "Не удалось отправить crash.log: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             }
         }
