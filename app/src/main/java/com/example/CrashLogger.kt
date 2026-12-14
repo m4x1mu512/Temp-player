@@ -13,6 +13,7 @@ import java.io.File
 import java.io.FileWriter
 import java.io.InputStreamReader
 import java.io.PrintWriter
+import java.io.RandomAccessFile
 import java.io.StringWriter
 import java.time.Instant
 import java.time.format.DateTimeFormatter
@@ -29,6 +30,9 @@ object CrashLogger {
     private const val FULL_EXPORT_LOG_FILE_NAME = "app_logs.txt"
     private const val LOGCAT_TIMEOUT_MS = 20_000L
     private const val MAX_LOGCAT_LINES = 8000
+
+    /** The crash log is appended on every crash; cap it so it cannot grow without bound. */
+    private const val MAX_CRASH_LOG_BYTES = 256 * 1024L
 
     private var defaultHandler: Thread.UncaughtExceptionHandler? = null
     private var isInitialized = false
@@ -90,11 +94,32 @@ object CrashLogger {
         }
 
         val logFile = getCrashLogFile(context)
+        trimCrashLogIfNeeded(logFile)
         FileWriter(logFile, true).use { writer ->
             writer.write(logEntry)
             writer.flush()
         }
         Log.e(TAG, "Crash report recorded into ${logFile.absolutePath}")
+    }
+
+    /**
+     * Keeps only the tail of an oversized crash log. Reads at most the kept tail instead of
+     * the whole file, so a log that already grew large cannot OOM the crashing thread (or a
+     * later export, which reads the whole file) while it is being trimmed.
+     */
+    private fun trimCrashLogIfNeeded(logFile: File) {
+        try {
+            if (logFile.length() <= MAX_CRASH_LOG_BYTES) return
+            val keepBytes = (MAX_CRASH_LOG_BYTES / 2).toInt()
+            val tail = ByteArray(keepBytes)
+            RandomAccessFile(logFile, "r").use { raf ->
+                raf.seek((logFile.length() - keepBytes).coerceAtLeast(0L))
+                raf.readFully(tail)
+            }
+            logFile.writeBytes(tail)
+        } catch (_: Exception) {
+            // Trimming must never mask the crash being recorded.
+        }
     }
 
     /**
