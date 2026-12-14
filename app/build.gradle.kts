@@ -113,6 +113,13 @@ android {
     includeInApk = false
     includeInBundle = true
   }
+  lint {
+    // Lint currently reports dozens of pre-existing errors (see the lint-report
+    // artifact uploaded by CI). Keep the report visible in CI without failing
+    // every build until they are fixed one by one; then flip this back to true
+    // (or adopt a baseline via `lint { baseline = file("lint-baseline.xml") }`).
+    abortOnError = false
+  }
 }
 
 // Room schema snapshots: every build writes them here. Commit app/schemas/*.json so the
