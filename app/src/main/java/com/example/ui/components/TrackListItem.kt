@@ -380,20 +380,25 @@ private fun trackFolderIntents(context: Context, track: Track): List<Intent> {
     val intents = mutableListOf<Intent>()
     val uri = track.uri
 
-    if (DocumentsContract.isDocumentUri(context, uri) || DocumentsContract.isTreeDocumentUri(uri)) {
-        val documentId = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull()
-        val authority = uri.authority
-        if (documentId != null && authority != null) {
-            val parentId = documentId.substringBeforeLast('/', missingDelimiterValue = "")
-            if (parentId.isNotEmpty()) {
-                val folderUri = DocumentsContract.buildTreeDocumentUri(authority, parentId)
-                intents += Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(folderUri, DocumentsContract.Document.MIME_TYPE_DIR)
-                    addFlags(
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                            Intent.FLAG_ACTIVITY_NEW_TASK
-                    )
-                }
+    // SAF tracks: a document URI built from a granted tree, or the tree URI
+    // itself. getTreeDocumentId throws for non-tree URIs (e.g. MediaStore
+    // file URIs), which runCatching turns into "no SAF candidate".
+    val documentId = when {
+        DocumentsContract.isDocumentUri(context, uri) ->
+            runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull()
+        else -> runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
+    }
+    val authority = uri.authority
+    if (documentId != null && authority != null) {
+        val parentId = documentId.substringBeforeLast('/', missingDelimiterValue = "")
+        if (parentId.isNotEmpty()) {
+            val folderUri = DocumentsContract.buildTreeDocumentUri(authority, parentId)
+            intents += Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(folderUri, DocumentsContract.Document.MIME_TYPE_DIR)
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_ACTIVITY_NEW_TASK
+                )
             }
         }
     }
