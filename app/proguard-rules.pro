@@ -29,3 +29,12 @@
 -keep class com.example.data.local.** { *; }
 -keepclassmembers class com.example.data.local.** { *; }
 
+# Settings enums (ThemeMode, AccentColor, ExpandedPlayerSkin, MiniPlayerBgMode, SortOrder,
+# ...) are persisted in DataStore by name() and restored with valueOf(). R8 must neither
+# rename/obfuscate them nor strip values()/valueOf(), otherwise a release update would
+# silently reset the user's settings to defaults.
+-keepclassmembers enum * {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+    *;
+}
