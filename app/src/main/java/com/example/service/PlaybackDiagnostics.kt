@@ -56,7 +56,17 @@ object PlaybackDiagnostics {
         val appContext = context.applicationContext
         synchronized(this) {
             if (target == null) {
-                target = File(appContext.filesDir, FILE_NAME)
+                val logsDir = File(appContext.filesDir, "logs").apply { mkdirs() }
+                val migrated = File(logsDir, FILE_NAME)
+                // Logs written by older versions directly into filesDir are migrated on first access.
+                val legacy = File(appContext.filesDir, FILE_NAME)
+                if (!migrated.exists() && legacy.exists()) {
+                    try {
+                        legacy.renameTo(migrated)
+                    } catch (_: Exception) {
+                    }
+                }
+                target = migrated
                 BUILD_ID = readVersion(appContext)
             }
         }
