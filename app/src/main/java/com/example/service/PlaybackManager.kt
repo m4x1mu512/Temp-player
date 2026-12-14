@@ -21,7 +21,7 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.minecraft.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
@@ -1791,7 +1791,10 @@ class PlaybackManager private constructor(private val context: Context) {
                 val originalIndexByRestoredIndex = mutableListOf<Int>()
                 run {
                     var restoredCursor = 0
-                    for ((originalIndex, savedId) in savedQueueIds.withIndex()) {
+                    // restoredQueue is non-empty here, so a queue snapshot exists;
+                    // orEmpty() only satisfies the compiler (the smart cast from the
+                    // isNullOrEmpty check above does not extend into this block).
+                    for ((originalIndex, savedId) in savedQueueIds.orEmpty().withIndex()) {
                         if (restoredCursor < restoredQueue.size &&
                             restoredQueue[restoredCursor].id == savedId
                         ) {
