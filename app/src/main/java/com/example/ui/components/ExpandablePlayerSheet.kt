@@ -357,8 +357,8 @@ fun ExpandablePlayerSheet(
             0xFF665500L -> AccentColor.CYBER_YELLOW
             0xFF701818L -> AccentColor.RED
             0xFF70103BL -> AccentColor.NEON_PINK
-            0xFF07552AL -> AccentColor.NEON_ORANGE
-            0xFF703000L -> AccentColor.ORANGE
+            0xFF07552AL -> AccentColor.MATRIX_GREEN
+            0xFF703000L -> AccentColor.NEON_ORANGE
             0xFF06465AL -> AccentColor.ELECTRIC_BLUE
             0xFF242424L -> AccentColor.BLACK
             0xFF555555L -> AccentColor.WHITE
@@ -699,7 +699,8 @@ fun ExpandablePlayerSheet(
                         // collapsed so it cannot leave vertical shadow lines below the mini-player.
                         // Restore the sheet shadow as it expands.
                         // A full-screen sheet must not cast a shadow against the
-                        // physical window edges; the clipped shadow was visible in some devices.
+                        // physical window edges; the clipped shadow was visible as a thin
+                        // outline on all four sides on some devices.
                         shadowElevation = if (drawProgress >= 0.999f) {
                             0f
                         } else {
@@ -852,6 +853,8 @@ fun ExpandablePlayerSheet(
                             .fillMaxWidth()
                             .height(miniBarHeight)
                             .graphicsLayer {
+                                // Update the glass card's clip on the render layer, not in
+                                // composition, so each animation frame does not recompose the sheet.
                                 val morphProgress = progressForDrawing()
                                 shape = RoundedCornerShape(
                                     topStart = lerp(20.dp, 0.dp, morphProgress),
@@ -862,6 +865,9 @@ fun ExpandablePlayerSheet(
                                 clip = true
                                 alpha = (1f - morphProgress).coerceIn(0f, 1f)
                             }
+                            // Read only the page layer behind this sibling surface. The backdrop
+                            // is clipped to the same rounded shape, so no rectangular blur layer
+                            // can leak over the mini-player's text or controls.
                             .then(
                                 if (backdrop != null) {
                                     Modifier.drawBackdrop(
@@ -884,6 +890,9 @@ fun ExpandablePlayerSheet(
                                 }
                             )
                             .background(
+                                // A restrained album-derived gradient keeps the whole collapsed
+                                // surface translucent. Keep it on this exact clipped layer so the
+                                // tint cannot form a separate inset rectangle over the artwork/text.
                                 brush = Brush.horizontalGradient(
                                     colors = listOf(
                                         colorScheme.backgroundColor.copy(
@@ -899,6 +908,10 @@ fun ExpandablePlayerSheet(
                                 ),
                                 shape = glassShape
                             )
+                            // Keep the collapsed mini-player outline only while collapsed.
+                            // During expansion the full-screen Liquid Glass player covers this
+                            // layer, so do not let the mini-player's edge stroke bleed onto the
+                            // physical screen perimeter on devices with backdrop compositing.
                             .then(
                                 if (!isExpanded && !isLiquidGlassTransitionVisible) {
                                     Modifier.border(
@@ -918,6 +931,8 @@ fun ExpandablePlayerSheet(
                 val context = LocalContext.current
                 val miniArtSize = if (isLandscape) 50.dp else 54.dp
                 val miniArtX = if (isLandscape) 20.dp else 14.dp
+                // Center the artwork vertically in the collapsed mini-player so its center
+                // has equal spacing to the top and bottom edges in both orientations.
                 val miniArtY = ((miniBarHeight - miniArtSize) / 2).coerceAtLeast(0.dp)
                 val miniCornerRadius = 12.dp
 
@@ -944,11 +959,14 @@ fun ExpandablePlayerSheet(
 
                 val fullCornerRadius = if (isLandscape) 20.dp else 26.dp
 
+                // Mini-player text fades out during expansion, so keep its layout anchored
+                // to the collapsed artwork instead of recomputing it for every animation frame.
                 val currentArtSize = miniArtSize
                 val currentArtX = miniArtX
                 val currentArtY = miniArtY
                 val currentArtCornerRadius = miniCornerRadius
 
+                // Soft album-art accent glow: adds depth to the full player without competing with the cover.
                 if (!liquidGlassPlayerEnabled && (isExpanded || animOffsetY.isRunning)) {
                     Box(
                         modifier = Modifier
@@ -972,6 +990,11 @@ fun ExpandablePlayerSheet(
                     )
                 }
 
+                // Keep one artwork composable alive for the entire transition.
+                // Swapping to a separate ExpandedSlidingArtwork at 85% progress used to
+                // compose a new image/shadow/gesture subtree mid-animation and could stall
+                // the first expansion. The same artwork now morphs continuously from mini
+                // to expanded geometry without a late compositional hand-off.
                 val simplifiedShadows = rememberShouldUseSimplifiedShadows()
                 Box(
                     modifier = Modifier
@@ -980,6 +1003,9 @@ fun ExpandablePlayerSheet(
                         .graphicsLayer {
                             val drawProgress = progressForDrawing()
                             val miniScale = miniArtSize / fullArtSize
+                            // Liquid Glass owns its own full-screen morph. Keep the legacy
+                            // artwork at mini-player geometry and only fade it away, rather
+                            // than running a second size/position animation underneath it.
                             val morphProgress = if (liquidGlassPlayerEnabled) 0f else drawProgress
                             val scale = (miniScale + (1f - miniScale) * morphProgress).coerceAtLeast(0.01f)
                             val drawCornerRadius = lerp(miniCornerRadius, fullCornerRadius, morphProgress)
@@ -1065,6 +1091,9 @@ fun ExpandablePlayerSheet(
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
+                            // Decode straight to the size the artwork is drawn at. Without this
+                            // Coil decoded full-resolution covers (a 3000x3000 JPEG is ~36 MB
+                            // as ARGB_8888) and the crossfade kept two of them alive at once.
                             val artTargetPx = with(LocalDensity.current) {
                                 fullArtSize.roundToPx()
                             }.coerceAtLeast(256)
@@ -1090,6 +1119,10 @@ fun ExpandablePlayerSheet(
                 // 2. MINI PLAYER ELEMENTS (Visible when collapsed, smoothly fades out on expansion)
                 val miniAlpha = 1f
                 if (!isExpanded || animOffsetY.isRunning) {
+                    // The collapsed mini-player intentionally has no progress bar.
+
+
+                    // Mini player clickable backdrop
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1101,6 +1134,7 @@ fun ExpandablePlayerSheet(
                                 expandToFull()
                             }
                     ) {
+                        // Title, Artist, and Track Time (Current / Duration)
                         val textStartX = currentArtX + currentArtSize + 12.dp
                         val buttonsWidth = if (isLandscape) 210.dp else 180.dp
                         val textWidth = (screenWidth - textStartX - buttonsWidth).coerceAtLeast(60.dp)
@@ -1121,9 +1155,12 @@ fun ExpandablePlayerSheet(
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = if (!isExpanded) {
+                                    // The collapsed bar follows the selected application theme,
+                                    // independently of the album-art palette.
                                     if (appUsesLightTheme) Color.Black else Color.White
                                 } else {
                                     when {
+                                        // In dark app theme, album-art backgrounds use a black title.
                                         miniPlayerBgMode == MiniPlayerBgMode.ALBUM_ART && !appUsesLightTheme -> Color.Black
                                         appUsesLightTheme && colorScheme.isDark -> Color.White
                                         !appUsesLightTheme && !colorScheme.isDark -> Color.Black
@@ -1148,12 +1185,16 @@ fun ExpandablePlayerSheet(
                             )
                         }
 
+                        // Mini Player Control Buttons (Favorite, Previous/Rewind, Play/Pause, Next/Fast-Forward)
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
+                                // Keep the controls' vertical center on the album artwork's center line.
                                 .offset(y = miniArtY + miniArtSize / 2 - miniBarHeight / 2)
+                                // Keep the controls' visual travel in the graphics layer rather than
+                                // recalculating their layout position on every animation frame.
                                 .graphicsLayer {
                                     val drawProgress = progressForDrawing()
                                     val miniCenterOffset = miniArtY + miniArtSize / 2 - miniBarHeight / 2
@@ -1257,11 +1298,13 @@ fun ExpandablePlayerSheet(
                                 alpha = ((progressForDrawing() - 0.20f) / 0.60f).coerceIn(0f, 1f)
                             }
                     ) {
+                        // Top Bar with Drag Handle & Collapse Icon
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .statusBarsPadding()
                         ) {
+                            // Drag Handle Pill
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1322,6 +1365,7 @@ fun ExpandablePlayerSheet(
                         }
 
                         if (isLandscape) {
+                            // Landscape Full Player Layout: Controls in right column
                             Row(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -1363,7 +1407,8 @@ fun ExpandablePlayerSheet(
                                     verticalArrangement = Arrangement.SpaceEvenly,
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                     AnimatedContent(
+                                     // Title, Artist & Album with edge-to-edge slide transition
+                                    AnimatedContent(
                                         targetState = track,
                                         contentKey = { it.id },
                                         transitionSpec = {
@@ -1421,7 +1466,7 @@ fun ExpandablePlayerSheet(
                                             if (currentT.album.isNotBlank() && currentT.album != "Неизвестный альбом") {
                                                 Text(
                                                     text = currentT.album,
-                                                    modifier = Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1000),
+                                                modifier = Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1000),
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     textAlign = TextAlign.Center,
@@ -1432,6 +1477,7 @@ fun ExpandablePlayerSheet(
                                         }
                                     }
 
+                                    // Progress Slider
                                     SheetProgressSection(
                                         trackId = track.id,
                                         positionFlow = positionFlow,
@@ -1442,12 +1488,15 @@ fun ExpandablePlayerSheet(
                                         timeColor = expandedPlayerTimeColor,
                                         progressTrackHeight = 6.dp,
                                         inactiveTrackColor = when (miniPlayerBgMode) {
+                                            // Use explicit opaque shades: alpha blending made the difference
+                                            // barely visible against the player background.
                                             MiniPlayerBgMode.LIGHT -> Color(0xFFB7B7C2)
                                             MiniPlayerBgMode.DARK -> Color(0xFF555660)
                                             else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f)
                                         }
                                     )
 
+                                    // Primary Playback Controls
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1518,6 +1567,7 @@ fun ExpandablePlayerSheet(
                                 }
                             }
                         } else {
+                            // Portrait Full Player Layout
                             Column(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -1526,12 +1576,16 @@ fun ExpandablePlayerSheet(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.SpaceBetween
                             ) {
+                                // Spacer corresponding to the artwork position
                                 Spacer(modifier = Modifier.height(fullArtSize + 12.dp))
 
+                                // Visualizer (if enabled)
                                 if (visualizerEnabled) {
                                     Box(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
+                                            // Break out of the portrait content's horizontal padding.
+                                            // Centering this screen-width container aligns it with the physical screen edges.
                                             .requiredWidth(configuration.screenWidthDp.dp)
                                             .height(36.dp)
                                             .clickable { viewModel.cycleVisualizerMode() }
@@ -1548,6 +1602,7 @@ fun ExpandablePlayerSheet(
                                     }
                                 }
 
+                                // Track Title & Artist & Album with edge-to-edge slide transition and swipe gesture
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier
@@ -1655,6 +1710,7 @@ fun ExpandablePlayerSheet(
                                     }
                                 }
 
+                                // Progress Slider & Timestamps
                                 SheetProgressSection(
                                     trackId = track.id,
                                     positionFlow = positionFlow,
@@ -1665,12 +1721,15 @@ fun ExpandablePlayerSheet(
                                     timeColor = expandedPlayerTimeColor,
                                     progressTrackHeight = 6.dp,
                                     inactiveTrackColor = when (miniPlayerBgMode) {
+                                        // Use explicit opaque shades: alpha blending made the difference
+                                        // barely visible against the player background.
                                         MiniPlayerBgMode.LIGHT -> Color(0xFFB7B7C2)
                                         MiniPlayerBgMode.DARK -> Color(0xFF555660)
                                         else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f)
                                     }
                                 )
 
+                                // Secondary Controls (Shuffle, Favorite, Add to Playlist, Repeat, Queue)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1735,8 +1794,7 @@ fun ExpandablePlayerSheet(
                                             },
                                             contentColor = when {
                                                 useWhiteAccentOnLightPlayer && repeatMode != RepeatMode.OFF -> Color(0xFF555660)
-                                                isShuffle -> MaterialTheme.colorScheme.onPrimaryContainer
-                                                isShuffle -> MaterialTheme.colorScheme.onPrimaryContainer
+                                                repeatMode != RepeatMode.OFF -> MaterialTheme.colorScheme.onPrimaryContainer
                                                 else -> MaterialTheme.colorScheme.onSurfaceVariant
                                             }
                                         ),
@@ -1751,6 +1809,8 @@ fun ExpandablePlayerSheet(
 
                                     IconButton(
                                         onClick = {
+                                            // Collapse the player and reveal the queue in parallel.
+                                            // Queue navigation uses a lightweight screen transition.
                                             collapseToMiniFast()
                                             onNavigateToQueue()
                                         },
@@ -1764,6 +1824,7 @@ fun ExpandablePlayerSheet(
                                     }
                                 }
 
+                                // Primary Playback Controls (-10s, Prev, Play/Pause, Next, +10s)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1841,6 +1902,7 @@ fun ExpandablePlayerSheet(
                                     }
                                 }
 
+                                // Audio Specs Badge
                                 AudioSpecsBadge(
                                     specs = audioSpecs,
                                     track = track,
@@ -1851,6 +1913,9 @@ fun ExpandablePlayerSheet(
                     }
                 }
 
+                // The legacy player is used only when Liquid Glass is disabled.
+                // With Liquid Glass enabled, its full-screen composition is the sole
+                // expanded presentation; the legacy mini-player only fades away.
                 if (isExpanded && cassettePlayerEnabled) {
                     CassetteExpandedPlayer(
                         track = track,
@@ -1910,6 +1975,7 @@ fun ExpandablePlayerSheet(
         }
     }
 
+    // Modal Dialogs
     if (showEqualizerDialog) {
         val equalizerBands by viewModel.equalizerBands.collectAsStateWithLifecycle()
         val equalizerPreset by viewModel.equalizerPreset.collectAsStateWithLifecycle()
@@ -1974,6 +2040,9 @@ private fun LiquidGlassArtworkImage(
     contentScale: ContentScale,
     modifier: Modifier = Modifier
 ) {
+    // The caller keeps the previous decoded painter until Coil reports Success.
+    // Swap the complete image atomically: animating Painter instances here can
+    // briefly expose an intermediate frame while the backdrop and cover redraw.
     Image(
         painter = painter,
         contentDescription = contentDescription,
@@ -2012,6 +2081,9 @@ private fun LiquidGlassExpandedPlayer(
 ) {
     val artworkBackdrop = rememberLayerBackdrop()
     val context = LocalContext.current
+    // Keep the last successfully decoded cover visible while Coil loads the next one.
+    // The same painter feeds the sharp artwork and blurred backdrop, preventing either
+    // layer from briefly becoming empty or black during a track change.
     val artworkRequest = remember(track.albumArtUri) {
         ImageRequest.Builder(context)
             .data(track.albumArtUri ?: R.drawable.ic_default_art)
@@ -2022,6 +2094,8 @@ private fun LiquidGlassExpandedPlayer(
     }
     val defaultArtworkPainter = painterResource(R.drawable.ic_default_art)
     var displayedArtworkPainter by remember { mutableStateOf<Painter?>(null) }
+    // Counts the covers that actually arrived. The painter itself cannot identify the
+    // content: painterResource creates a new instance on every recomposition.
     var artworkVersion by remember { mutableIntStateOf(0) }
     val latestArtworkTrackId = rememberUpdatedState(track.id)
     val artworkRequestTrackId = remember(track.albumArtUri) { track.id }
@@ -2042,6 +2116,8 @@ private fun LiquidGlassExpandedPlayer(
         } else {
             defaultArtworkPainter
         }
+    // Below Android 12 there is no RenderEffect, so the glass surfaces use a copy of the
+    // cover that is blurred on the CPU instead.
     val blurredArtwork = rememberBlurredArtwork(
         painter = artworkPainter,
         key = artworkVersion,
@@ -2056,7 +2132,10 @@ private fun LiquidGlassExpandedPlayer(
         val coverHeight = minOf(maxWidth, maxHeight * 0.56f)
         val compact = maxHeight < 700.dp
 
+        // The overlays of the glass control card. They are drawn on top of the blurred
+        // background, whichever way that background was produced.
         val controlCardSurface: DrawScope.() -> Unit = {
+            // A slightly darker neutral tint keeps white controls readable over pale artwork.
             drawRect(Color.White.copy(alpha = 0.10f))
             drawRect(
                 Brush.verticalGradient(
@@ -2068,6 +2147,14 @@ private fun LiquidGlassExpandedPlayer(
             )
         }
 
+        // A low-cost source layer is captured once for the glass blur. The album
+        // artwork itself stays sharp in the foreground.
+        // Extend the backdrop source a few dp beyond the physical screen edges.
+        // This gives the blur shader pixels to sample at the viewport boundary and
+        // prevents a bright one-pixel seam along the sides without changing the
+        // foreground artwork or the glass control card.
+        // Without a GPU blur the source is not captured at all: it would only add a
+        // sharp copy of the cover behind the blurred one.
         if (gpuBlurSupported) {
             Box(
                 modifier = Modifier
@@ -2085,6 +2172,9 @@ private fun LiquidGlassExpandedPlayer(
         }
         Box(
             modifier = Modifier
+                // Extend the blur output beyond the viewport as well as its source.
+                // Otherwise the rectangular backdrop's clipped edge can leave a
+                // one-pixel bright seam exactly at the physical screen boundary.
                 .align(Alignment.Center)
                 .requiredSize(width = maxWidth + 8.dp, height = maxHeight + 8.dp)
                 .then(
@@ -2213,6 +2303,7 @@ private fun LiquidGlassExpandedPlayer(
                     .padding(horizontal = 14.dp, vertical = if (compact) 4.dp else 6.dp)
                     .offset(y = (-15).dp)
             ) {
+                // Move the glass surface and all of its contents together, preserving internal spacing.
                 Box(
                     modifier = Modifier
                         .matchParentSize()
@@ -2278,7 +2369,6 @@ private fun LiquidGlassExpandedPlayer(
                                 blurRadius = 3f
                             )
                         ),
-                        fontWeight = FontWeight.Normal,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -2418,7 +2508,10 @@ private fun LiquidGlassLandscapeContent(
     onRepeat: () -> Unit,
     onQueue: () -> Unit
 ) {
+    // The overlays of the glass column. They are drawn on top of the blurred background,
+    // whichever way that background was produced.
     val landscapeSurface: DrawScope.() -> Unit = {
+        // Match the portrait card's darker glass tint for consistent control contrast.
         drawRect(Color.White.copy(alpha = 0.08f))
         drawRect(
             Brush.verticalGradient(
@@ -2557,7 +2650,8 @@ private fun LiquidGlassLandscapeContent(
                         fontWeight = FontWeight.Normal,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
 
@@ -2647,6 +2741,8 @@ private fun MiniPlayerProgressFromFlow(
     modifier: Modifier = Modifier,
     alpha: Float = 1f
 ) {
+    // Keep frequent playback-position updates scoped to the progress bar rather than
+    // recomposing the entire player sheet on every position tick.
     val position by positionFlow.collectAsStateWithLifecycle()
     InteractiveMiniProgressBar(
         position = position,
@@ -2725,8 +2821,9 @@ private fun SheetProgressSection(
 
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 2.dp)
+                .fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = formattedCurrent,
@@ -2786,7 +2883,7 @@ private fun PlayerArtworkCard(
                 elevation = if (simplifiedShadows) 6.dp else 14.dp,
                 shape = RoundedCornerShape(cornerRadius),
                 spotColor = if (!simplifiedShadows && isPlaying) NeonCyan.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.18f),
-                ambientShadowColor = if (!simplifiedShadows && isPlaying) NeonPurple.copy(alpha = 0.10f) else Color.Transparent
+                ambientColor = if (!simplifiedShadows && isPlaying) NeonPurple.copy(alpha = 0.10f) else Color.Transparent
             )
             .clip(RoundedCornerShape(cornerRadius))
             .background(progressTrackColor)
@@ -2803,6 +2900,7 @@ private fun PlayerArtworkCard(
             val artRequest = remember(artUri) {
                 ImageRequest.Builder(context)
                     .data(artUri)
+                    // Fade decoded artwork in instead of replacing the placeholder in one frame.
                     .crossfade(180)
                     .placeholder(R.drawable.ic_default_art)
                     .error(R.drawable.ic_default_art)
@@ -2831,6 +2929,7 @@ private fun ExpandedSlidingArtwork(
     modifier: Modifier = Modifier
 ) {
     val coroutineScope = rememberCoroutineScope()
+    // Update the layer directly during pointer movement; avoid launching a coroutine per event.
     var dragOffsetX by remember { mutableFloatStateOf(0f) }
     val density = LocalDensity.current
     val artSizePx = with(density) { artSize.toPx() }
