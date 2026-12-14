@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -51,8 +52,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -166,7 +166,14 @@ fun LibraryScreen(
     val openQueueEvent by viewModel.openQueueEvent.collectAsStateWithLifecycle()
     val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
-    val folderGroups by viewModel.folderGroups.collectAsStateWithLifecycle()
+    // Folders are grouped by full parent path here, not by leaf name: two different
+    // folders with the same leaf name (".../Music/Live" vs ".../Podcasts/Live") must
+    // not merge into one group. The card still displays the leaf name only.
+    val folderGroupsByPath = remember(displayedTracks) {
+        displayedTracks.groupBy { track ->
+            track.path.substringBeforeLast('/').ifBlank { track.folderName }
+        }
+    }
     val artistGroups by viewModel.artistGroups.collectAsStateWithLifecycle()
     val albumGroups by viewModel.albumGroups.collectAsStateWithLifecycle()
 
@@ -192,13 +199,26 @@ fun LibraryScreen(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri: Uri? ->
         if (uri != null) {
-            try {
+            // Read-only grant: the app only scans folders, and asking for WRITE makes
+            // providers that grant read-only access reject the whole persistable grant.
+            val permissionTaken = try {
                 context.contentResolver.takePersistableUriPermission(
                     uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
-            } catch (_: Exception) { }
-            viewModel.addMusicFolder(uri.toString())
+                true
+            } catch (_: Exception) {
+                false
+            }
+            if (permissionTaken) {
+                viewModel.addMusicFolder(uri.toString())
+            } else {
+                Toast.makeText(
+                    context,
+                    "Не удалось закрепить доступ к папке — папка не добавлена",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
 
@@ -228,29 +248,28 @@ fun LibraryScreen(
     val onShuffleTracksCallback: (List<Track>) -> Unit = remember(viewModel) {
         { tracks -> if (tracks.isNotEmpty()) viewModel.playWithShuffle(tracks) }
     }
+    val onAddTracksToQueueCallback: (List<Track>) -> Unit = remember(viewModel) {
+        { tracks -> viewModel.addTracksToQueue(tracks) }
+    }
 
-    // Dedicated filter drilldown states per library section
+    // Dedicated filter drilldown states per library section. Only the selected title
+    // is kept: the track list itself always comes live from the groups flows, so an
+    // open drilldown reflects scans/metadata edits instead of a stale snapshot.
     var selectedFolderTitle by remember { mutableStateOf<String?>(null) }
-    var selectedFolderTracks by remember { mutableStateOf<List<Track>?>(null) }
 
     var selectedPlaylistCategoryTitle by remember { mutableStateOf<String?>(null) }
     var selectedPlaylist by remember { mutableStateOf<Playlist?>(null) }
 
     var selectedAlbumTitle by remember { mutableStateOf<String?>(null) }
-    var selectedAlbumTracks by remember { mutableStateOf<List<Track>?>(null) }
 
     var selectedArtistTitle by remember { mutableStateOf<String?>(null) }
-    var selectedArtistTracks by remember { mutableStateOf<List<Track>?>(null) }
 
     val resetAllDrilldowns = {
         selectedFolderTitle = null
-        selectedFolderTracks = null
         selectedPlaylistCategoryTitle = null
         selectedPlaylist = null
         selectedAlbumTitle = null
-        selectedAlbumTracks = null
         selectedArtistTitle = null
-        selectedArtistTracks = null
     }
 
     if (!musicFolderSetupCompleted) {
@@ -309,7 +328,6 @@ fun LibraryScreen(
         when (pagerState.currentPage) {
             1 -> {
                 selectedFolderTitle = null
-                selectedFolderTracks = null
             }
             2 -> {
                 selectedPlaylistCategoryTitle = null
@@ -317,11 +335,9 @@ fun LibraryScreen(
             }
             3 -> {
                 selectedAlbumTitle = null
-                selectedAlbumTracks = null
             }
             4 -> {
                 selectedArtistTitle = null
-                selectedArtistTracks = null
             }
             else -> resetAllDrilldowns()
         }
@@ -767,27 +783,22 @@ fun LibraryScreen(
                             1 -> {
                                 // 2. "Папки" (с коллажем обложек и верхней карточкой)
                                 FoldersSection(
-                                    folderGroups = folderGroups,
+                                    folderGroups = folderGroupsByPath,
                                     currentTrack = currentTrack,
                                     isPlaying = isPlaying,
                                     selectedTitle = selectedFolderTitle,
                                     onSelectGroup = { title, tracks ->
                                         selectedFolderTitle = title
-                                        selectedFolderTracks = tracks
-                                    },
-                                    selectedTracks = selectedFolderTracks,
-                                    onMoveTrack = { from, to ->
-                                        selectedFolderTracks = selectedFolderTracks?.toMutableList()?.apply { add(to, removeAt(from)) }
                                     },
                                     onBackFromGroup = {
                                         selectedFolderTitle = null
-                                        selectedFolderTracks = null
                                     },
                                     onPlayTrack = { track, q -> viewModel.playTrack(track, q) },
                                     onToggleFavorite = onToggleFavoriteCallback,
                                     onAddToPlaylist = onAddToPlaylistCallback,
                                     onPlayNext = { viewModel.playNext(it) },
                                     onAddToQueue = { viewModel.addToQueue(it) },
+                                    onAddTracksToQueue = onAddTracksToQueueCallback,
                                     onEditTrackInfo = onEditTrackInfoCallback,
                                     favoriteIds = favoriteIds,
                                     onNavigateToQueue = navigateToQueueAndScrollToCurrentTrack,
@@ -830,6 +841,7 @@ fun LibraryScreen(
                                     onAddToPlaylist = onAddToPlaylistCallback,
                                     onPlayNext = { viewModel.playNext(it) },
                                     onAddToQueue = { viewModel.addToQueue(it) },
+                                    onAddTracksToQueue = onAddTracksToQueueCallback,
                                     onEditTrackInfo = onEditTrackInfoCallback,
                                     getPlaylistTracks = { viewModel.getPlaylistTracks(it) },
                                     favoriteIds = favoriteIds,
@@ -851,21 +863,16 @@ fun LibraryScreen(
                                     selectedTitle = selectedAlbumTitle,
                                     onSelectGroup = { title, tracks ->
                                         selectedAlbumTitle = title
-                                        selectedAlbumTracks = tracks
-                                    },
-                                    selectedTracks = selectedAlbumTracks,
-                                    onMoveTrack = { from, to ->
-                                        selectedAlbumTracks = selectedAlbumTracks?.toMutableList()?.apply { add(to, removeAt(from)) }
                                     },
                                     onBackFromGroup = {
                                         selectedAlbumTitle = null
-                                        selectedAlbumTracks = null
                                     },
                                     onPlayTrack = { track, q -> viewModel.playTrack(track, q) },
                                     onToggleFavorite = onToggleFavoriteCallback,
                                     onAddToPlaylist = onAddToPlaylistCallback,
                                     onPlayNext = { viewModel.playNext(it) },
                                     onAddToQueue = { viewModel.addToQueue(it) },
+                                    onAddTracksToQueue = onAddTracksToQueueCallback,
                                     onEditTrackInfo = onEditTrackInfoCallback,
                                     favoriteIds = favoriteIds,
                                     onNavigateToQueue = navigateToQueueAndScrollToCurrentTrack,
@@ -883,21 +890,16 @@ fun LibraryScreen(
                                     selectedTitle = selectedArtistTitle,
                                     onSelectGroup = { title, tracks ->
                                         selectedArtistTitle = title
-                                        selectedArtistTracks = tracks
-                                    },
-                                    selectedTracks = selectedArtistTracks,
-                                    onMoveTrack = { from, to ->
-                                        selectedArtistTracks = selectedArtistTracks?.toMutableList()?.apply { add(to, removeAt(from)) }
                                     },
                                     onBackFromGroup = {
                                         selectedArtistTitle = null
-                                        selectedArtistTracks = null
                                     },
                                     onPlayTrack = { track, q -> viewModel.playTrack(track, q) },
                                     onToggleFavorite = onToggleFavoriteCallback,
                                     onAddToPlaylist = onAddToPlaylistCallback,
                                     onPlayNext = { viewModel.playNext(it) },
                                     onAddToQueue = { viewModel.addToQueue(it) },
+                                    onAddTracksToQueue = onAddTracksToQueueCallback,
                                     onEditTrackInfo = onEditTrackInfoCallback,
                                     favoriteIds = favoriteIds,
                                     onNavigateToQueue = navigateToQueueAndScrollToCurrentTrack,
@@ -1034,11 +1036,7 @@ fun LibraryScreen(
                                                 )
                                                 Spacer(modifier = Modifier.height(8.dp))
                                                 Text(
-                                                    text = if (searchQuery.isBlank()) {
-                                                        "Начни вводить название трека, альбома или исполнителя."
-                                                    } else {
-                                                        "По запросу «$searchQuery» совпадений нет. Попробуй другое название."
-                                                    },
+                                                    text = if (searchQuery.isBlank()) "Начни вводить название трека, альбома или исполнителя." else "По запросу «$searchQuery» совпадений нет. Попробуй другое название.",
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
@@ -1246,13 +1244,11 @@ private fun GroupedListSection(
     onAddToPlaylist: (Track) -> Unit,
     onPlayNext: (Track) -> Unit = {},
     onAddToQueue: (Track) -> Unit = {},
+    onAddTracksToQueue: (List<Track>) -> Unit = { list -> list.forEach(onAddToQueue) },
     onEditTrackInfo: (Track) -> Unit = {},
     favoriteIds: Set<Long> = emptySet(),
     onNavigateToQueue: () -> Unit = {},
-    onShuffleTracks: (List<Track>) -> Unit = { list -> if (list.isNotEmpty()) onPlayTrack(list.random(), list) }
-,
-    selectedTracks: List<Track>? = null,
-    onMoveTrack: (Int, Int) -> Unit = { _, _ -> }) {
+    onShuffleTracks: (List<Track>) -> Unit = { list -> if (list.isNotEmpty()) onPlayTrack(list.random(), list) }) {
     val overviewListState = rememberLazyListState()
     AnimatedContent(
         targetState = selectedTitle != null,
@@ -1260,7 +1256,7 @@ private fun GroupedListSection(
         label = "artist_drilldown_transition"
     ) { hasSelectedTitle ->
         if (hasSelectedTitle && selectedTitle != null) {
-        val tracks = selectedTracks ?: groups[selectedTitle] ?: emptyList()
+        val tracks = groups[selectedTitle] ?: emptyList()
         val listState = rememberLazyListState()
         val distinctArtUris = remember(tracks) {
             tracks.firstDistinctArtUris()
@@ -1341,8 +1337,7 @@ private fun GroupedListSection(
                                 Icon(
                                     imageVector = icon,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(36.dp)
+                                    tint = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
@@ -1390,7 +1385,7 @@ private fun GroupedListSection(
                                 Text("Слушать", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                             }
                             OutlinedButton(
-                                onClick = { tracks.forEach(onAddToQueue) },
+                                onClick = { onAddTracksToQueue(tracks) },
                                 contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
                                 modifier = Modifier.weight(1f).height(48.dp).testTag("add_artist_to_queue_button")
                             ) {
@@ -1422,7 +1417,8 @@ private fun GroupedListSection(
                     onPlayTrack = { track -> onPlayTrack(track, tracks) },
                     onToggleFavorite = onToggleFavorite,
                     onAddToPlaylist = onAddToPlaylist,
-                    onMoveTrack = onMoveTrack,
+                    onMoveTrack = { _, _ -> },
+                    reorderEnabled = false,
                     onEditTrackInfo = onEditTrackInfo,
                     onPlayNext = onPlayNext,
                     onAddToQueue = onAddToQueue,
@@ -1486,7 +1482,7 @@ private fun GroupedListSection(
                             modifier = Modifier
                                 .size(68.dp)
                                 .clip(RoundedCornerShape(18.dp))
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.12f)),
                             contentAlignment = Alignment.Center
                         ) {
                             if (firstArtUri != null) {
@@ -1679,7 +1675,7 @@ private fun FolderCoverCollage(
                         model = tileRequests[2],
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.weight(1f).fillMaxWidth()
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
             }
@@ -1733,13 +1729,11 @@ private fun FoldersSection(
     onAddToPlaylist: (Track) -> Unit,
     onPlayNext: (Track) -> Unit = {},
     onAddToQueue: (Track) -> Unit = {},
+    onAddTracksToQueue: (List<Track>) -> Unit = { list -> list.forEach(onAddToQueue) },
     onEditTrackInfo: (Track) -> Unit = {},
     favoriteIds: Set<Long> = emptySet(),
     onNavigateToQueue: () -> Unit = {},
-    onShuffleTracks: (List<Track>) -> Unit = { list -> if (list.isNotEmpty()) onPlayTrack(list.random(), list) }
-,
-    selectedTracks: List<Track>? = null,
-    onMoveTrack: (Int, Int) -> Unit = { _, _ -> }) {
+    onShuffleTracks: (List<Track>) -> Unit = { list -> if (list.isNotEmpty()) onPlayTrack(list.random(), list) }) {
     val overviewListState = rememberLazyListState()
     AnimatedContent(
         targetState = selectedTitle != null,
@@ -1747,7 +1741,7 @@ private fun FoldersSection(
         label = "folders_drilldown_transition"
     ) { hasSelectedTitle ->
         if (hasSelectedTitle && selectedTitle != null) {
-            val tracks = selectedTracks ?: folderGroups[selectedTitle] ?: emptyList()
+            val tracks = folderGroups[selectedTitle] ?: emptyList()
         val listState = rememberLazyListState()
         val distinctArtUris = remember(tracks) {
             tracks.firstDistinctArtUris()
@@ -1829,7 +1823,7 @@ private fun FoldersSection(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = selectedTitle,
+                                text = selectedTitle.substringAfterLast('/').ifBlank { selectedTitle },
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 2,
@@ -1859,11 +1853,7 @@ private fun FoldersSection(
                                     .height(48.dp)
                                     .testTag("play_folder_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.PlayArrow,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     "Слушать",
@@ -1873,18 +1863,14 @@ private fun FoldersSection(
                             }
 
                             OutlinedButton(
-                                onClick = { tracks.forEach(onAddToQueue) },
+                                onClick = { onAddTracksToQueue(tracks) },
                                 contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
                                     .testTag("add_folder_to_queue_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.QueueMusic,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Icon(Icons.Default.QueueMusic, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(3.dp))
                                 Text(
                                     text = "Добавить\nв очередь",
@@ -1902,11 +1888,7 @@ private fun FoldersSection(
                                     .height(48.dp)
                                     .testTag("shuffle_folder_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Shuffle,
-                                    contentDescription = "Перемешать",
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Icon(Icons.Default.Shuffle, contentDescription = "Перемешать", modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(3.dp))
                                 Text(
                                     "Случайно",
@@ -1933,7 +1915,8 @@ private fun FoldersSection(
                     onPlayTrack = { track -> onPlayTrack(track, tracks) },
                     onToggleFavorite = onToggleFavorite,
                     onAddToPlaylist = onAddToPlaylist,
-                    onMoveTrack = onMoveTrack,
+                    onMoveTrack = { _, _ -> },
+                    reorderEnabled = false,
                     onEditTrackInfo = onEditTrackInfo,
                     onPlayNext = onPlayNext,
                     onAddToQueue = onAddToQueue,
@@ -2000,7 +1983,7 @@ private fun FoldersSection(
                                 RoundedCornerShape(22.dp)
                             )
                             .clickable { onSelectGroup(folderName, folderTracks) }
-                            .testTag("folder_card_$folderName")
+                            .testTag("folder_card_${folderName.substringAfterLast('/').ifBlank { folderName }}")
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -2018,7 +2001,7 @@ private fun FoldersSection(
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
-                                    text = folderName,
+                                    text = folderName.substringAfterLast('/').ifBlank { folderName },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 2,
@@ -2054,7 +2037,7 @@ private fun FoldersSection(
                                             onPlayTrack(folderTracks.first(), folderTracks)
                                         }
                                     }
-                                    .testTag("play_folder_$folderName"),
+                                    .testTag("play_folder_${folderName.substringAfterLast('/').ifBlank { folderName }}"),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -2086,13 +2069,11 @@ private fun AlbumsSection(
     onAddToPlaylist: (Track) -> Unit,
     onPlayNext: (Track) -> Unit = {},
     onAddToQueue: (Track) -> Unit = {},
+    onAddTracksToQueue: (List<Track>) -> Unit = { list -> list.forEach(onAddToQueue) },
     onEditTrackInfo: (Track) -> Unit = {},
     favoriteIds: Set<Long> = emptySet(),
     onNavigateToQueue: () -> Unit = {},
-    onShuffleTracks: (List<Track>) -> Unit = { list -> if (list.isNotEmpty()) onPlayTrack(list.random(), list) }
-,
-    selectedTracks: List<Track>? = null,
-    onMoveTrack: (Int, Int) -> Unit = { _, _ -> }) {
+    onShuffleTracks: (List<Track>) -> Unit = { list -> if (list.isNotEmpty()) onPlayTrack(list.random(), list) }) {
     val context = LocalContext.current
     val overviewGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
 
@@ -2102,7 +2083,7 @@ private fun AlbumsSection(
         label = "albums_drilldown_transition"
     ) { hasSelectedTitle ->
         if (hasSelectedTitle && selectedTitle != null) {
-        val tracks = selectedTracks ?: albumGroups[selectedTitle] ?: emptyList()
+        val tracks = albumGroups[selectedTitle] ?: emptyList()
         val listState = rememberLazyListState()
         val albumArtUri = remember(tracks) {
             tracks.firstOrNull { it.albumArtUri != null }?.albumArtUri
@@ -2228,29 +2209,53 @@ private fun AlbumsSection(
                             Button(
                                 onClick = { onPlayTrack(tracks.first(), tracks) },
                                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-                                modifier = Modifier.weight(1f).height(48.dp).testTag("play_album_button")
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("play_album_button")
                             ) {
                                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Слушать", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                Text(
+                                    "Слушать",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1
+                                )
                             }
+
                             OutlinedButton(
-                                onClick = { tracks.forEach(onAddToQueue) },
+                                onClick = { onAddTracksToQueue(tracks) },
                                 contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
-                                modifier = Modifier.weight(1f).height(48.dp).testTag("add_album_to_queue_button")
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("add_album_to_queue_button")
                             ) {
                                 Icon(Icons.Default.QueueMusic, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(3.dp))
-                                Text("Добавить\nв очередь", style = MaterialTheme.typography.labelSmall, maxLines = 2)
+                                Text(
+                                    text = "Добавить\nв очередь",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 2,
+                                    lineHeight = MaterialTheme.typography.labelSmall.lineHeight
+                                )
                             }
+
                             OutlinedButton(
                                 onClick = { onShuffleTracks(tracks) },
                                 contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
-                                modifier = Modifier.weight(1f).height(48.dp).testTag("shuffle_album_button")
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("shuffle_album_button")
                             ) {
                                 Icon(Icons.Default.Shuffle, contentDescription = "Перемешать", modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(3.dp))
-                                Text("Случайно", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                Text(
+                                    "Случайно",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1
+                                )
                             }
                         }
                     }
@@ -2271,7 +2276,8 @@ private fun AlbumsSection(
                     onPlayTrack = { track -> onPlayTrack(track, tracks) },
                     onToggleFavorite = onToggleFavorite,
                     onAddToPlaylist = onAddToPlaylist,
-                    onMoveTrack = onMoveTrack,
+                    onMoveTrack = { _, _ -> },
+                    reorderEnabled = false,
                     onEditTrackInfo = onEditTrackInfo,
                     onPlayNext = onPlayNext,
                     onAddToQueue = onAddToQueue,
@@ -2469,6 +2475,7 @@ private fun PlaylistsSection(
     onAddToPlaylist: (Track) -> Unit,
     onPlayNext: (Track) -> Unit = {},
     onAddToQueue: (Track) -> Unit = {},
+    onAddTracksToQueue: (List<Track>) -> Unit = { list -> list.forEach(onAddToQueue) },
     onEditTrackInfo: (Track) -> Unit = {},
     getPlaylistTracks: (Long) -> kotlinx.coroutines.flow.StateFlow<List<Track>>,
     favoriteIds: Set<Long> = emptySet(),
@@ -2620,9 +2627,7 @@ private fun PlaylistsSection(
                                 text = subtitle.uppercase(),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (selectedCategoryTitle == "Избранное") FavoriteRed else MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = title,
@@ -2657,7 +2662,7 @@ private fun PlaylistsSection(
                                 Text("Слушать", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                             }
                             OutlinedButton(
-                                onClick = { tracks.forEach(onAddToQueue) },
+                                onClick = { onAddTracksToQueue(tracks) },
                                 contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
                                 modifier = Modifier.weight(1f).height(48.dp).testTag("add_playlist_to_queue_button")
                             ) {
@@ -2769,7 +2774,7 @@ private fun PlaylistsSection(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 5.dp)
                         .border(
-                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.16f)),
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.18f)),
                             RoundedCornerShape(22.dp)
                         )
                         .clickable { onSelectCategory("Все треки") }
@@ -2958,7 +2963,7 @@ private fun PlaylistsSection(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 5.dp)
                         .border(
-                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.16f)),
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.18f)),
                             RoundedCornerShape(22.dp)
                         )
                         .clickable { onSelectPlaylist(pl) }
