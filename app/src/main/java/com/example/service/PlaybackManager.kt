@@ -1491,6 +1491,7 @@ class PlaybackManager private constructor(private val context: Context) {
     fun setEqPreamp(preampMilliBels: Int) {
         _eqPreamp.value = preampMilliBels
         equalizerController.setPreamp(preampMilliBels)
+        _equalizerBands.value = equalizerController.getBands()
         scheduleEqualizerPersist()
     }
 
@@ -2153,7 +2154,7 @@ class PlaybackManager private constructor(private val context: Context) {
                 )
                 .setAmrExtractorFlags(
                     AmrExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING or
-                    AdtsExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING_ALWAYS
+                    AmrExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING_ALWAYS
                 )
         }
     }
