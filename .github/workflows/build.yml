@@ -67,6 +67,14 @@ jobs:
       # Room writes schema snapshots to app/schemas/ during compilation. Upload
       # them so the generated file can be committed to the repo (needed as the
       # reference for future migrations now that destructive fallback is gone).
+      # The ksp task is usually UP-TO-DATE from the Gradle cache in CI, and the
+      # schema file lives outside build/, so a cache hit never recreates it in a
+      # fresh workspace. Delete the KSP outputs to force the processor to rerun.
+      - name: Generate Room schemas
+        if: always()
+        run: |
+          rm -rf app/build/generated/ksp
+          ./gradlew --no-daemon :app:kspDebugKotlin
       - name: Print generated Room schemas
         if: always()
         run: |
