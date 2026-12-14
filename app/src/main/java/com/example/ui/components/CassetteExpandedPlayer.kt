@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.graphics.Paint
+import android.graphics.Typeface
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -46,13 +48,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -64,12 +72,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.model.Track
 import kotlinx.coroutines.flow.StateFlow
+import kotlin.random.Random
 
-private val CassetteBody = Color(0xFF30313D)
+private val CassetteBody = Color(0xFF0F1013)
 private val CassettePanel = Color(0xFFE4E3F0)
 private val CassetteOrange = Color(0xFFFFA51F)
 private val CassetteInk = Color(0xFF171821)
 private val CassetteWhite = Color(0xFFF7F5F0)
+private val CassetteRed = Color(0xFFD93A2C)
 
 @Composable
 internal fun CassetteExpandedPlayer(
@@ -184,6 +194,11 @@ private fun CassetteMainDeck(
             CassetteWindow(
                 track = track,
                 isPlaying = isPlaying,
+                progress = if (duration > 0L) {
+                    position.toFloat() / duration.toFloat()
+                } else {
+                    0f
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = cassetteMaxHeight)
@@ -263,331 +278,790 @@ private fun CassetteMainDeck(
     }
 }
 
+/**
+ * Portrait cassette drawn after the TDK A90 reference: cream paper label on the
+ * left, reel wells + tape window in the middle, printed brand column, and the
+ * head-access panel with four oval holes on the right edge.
+ */
 @Composable
-private fun CassetteWindow(track: Track, isPlaying: Boolean, modifier: Modifier = Modifier) {
+private fun CassetteWindow(
+    track: Track,
+    isPlaying: Boolean,
+    progress: Float,
+    modifier: Modifier = Modifier
+) {
+    val shellShape = RoundedCornerShape(10.dp)
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(22.dp))
-            .background(Color(0xFF080F15))
-            .border(3.dp, Color(0xFF050A0F), RoundedCornerShape(22.dp))
-            .padding(8.dp),
-        contentAlignment = Alignment.Center
+            .shadow(16.dp, shellShape)
+            .clip(shellShape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFF34373E),
+                        Color(0xFF212329),
+                        Color(0xFF15161A),
+                        Color(0xFF24262C)
+                    )
+                )
+            )
+            .border(1.dp, Color(0xFF454A52), shellShape)
+            .padding(8.dp)
     ) {
-        // Molded shell texture: fine ribs, raised perimeter and beveled shoulders.
-        Canvas(Modifier.fillMaxSize().clip(RoundedCornerShape(15.dp))) {
-            val ribStep = 3.dp.toPx()
-            for (index in 0..(size.width / ribStep).toInt()) {
-                val x = index * ribStep
-                drawLine(
-                    color = if (index % 2 == 0) Color(0xFF46545A).copy(alpha = 0.42f)
-                    else Color(0xFF02070B).copy(alpha = 0.72f),
-                    start = androidx.compose.ui.geometry.Offset(x, 0f),
-                    end = androidx.compose.ui.geometry.Offset(x, size.height),
-                    strokeWidth = 1.dp.toPx()
-                )
-            }
-            // Raised horizontal ribs at the top and bottom edges, as on a molded cassette shell.
-            for (index in 0..8) {
-                val yTop = 3.dp.toPx() + index * 2.dp.toPx()
-                val yBottom = size.height - 3.dp.toPx() - index * 2.dp.toPx()
-                drawLine(
-                    color = Color(0xFF819097).copy(alpha = 0.22f),
-                    start = androidx.compose.ui.geometry.Offset(2.dp.toPx(), yTop),
-                    end = androidx.compose.ui.geometry.Offset(size.width - 2.dp.toPx(), yTop),
-                    strokeWidth = 1.dp.toPx()
-                )
-                drawLine(
-                    color = Color(0xFF02070B).copy(alpha = 0.5f),
-                    start = androidx.compose.ui.geometry.Offset(2.dp.toPx(), yBottom),
-                    end = androidx.compose.ui.geometry.Offset(size.width - 2.dp.toPx(), yBottom),
-                    strokeWidth = 1.dp.toPx()
-                )
-            }
-            drawRoundRect(
-                color = Color(0xFF7C8A90).copy(alpha = 0.48f),
-                topLeft = androidx.compose.ui.geometry.Offset(1.dp.toPx(), 1.dp.toPx()),
-                size = androidx.compose.ui.geometry.Size(size.width - 2.dp.toPx(), size.height - 2.dp.toPx()),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(14.dp.toPx()),
-                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx())
-            )
-            drawRoundRect(
-                color = Color(0xFF02070B).copy(alpha = 0.8f),
-                topLeft = androidx.compose.ui.geometry.Offset(4.dp.toPx(), 4.dp.toPx()),
-                size = androidx.compose.ui.geometry.Size(size.width - 8.dp.toPx(), size.height - 8.dp.toPx()),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(11.dp.toPx()),
-                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx())
-            )
+        // Molded shell below everything: fine vertical ribs, recessed inner
+        // panel, dust and hairline scratches.
+        Canvas(Modifier.fillMaxSize()) {
+            drawCassetteShellTexture()
         }
 
         Row(
-            Modifier.fillMaxSize()
-                .clip(RoundedCornerShape(15.dp))
-                .background(Color(0xFF10212B))
-                .border(1.dp, Color(0xFF52616A), RoundedCornerShape(15.dp))
-                .padding(horizontal = 8.dp, vertical = 10.dp),
+            Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Cream paper label with the characteristic red edge stripes.
-            BoxWithConstraints(
-                Modifier.weight(0.82f).fillMaxHeight()
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(Color(0xFFF0EBDD))
-                    .border(1.dp, Color(0xFFB7B5AA), RoundedCornerShape(4.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(Modifier.align(Alignment.CenterStart).fillMaxHeight().width(4.dp).background(Color(0xFFE52C20)))
-                Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(4.dp).background(Color(0xFFE52C20)))
-                val cassetteLabel = "${track.artist} — ${track.title}"
-                // The rotated label uses the full height of the cream paper area.
-                // Shrink the type for long artist/title combinations instead of clipping the text.
-                val labelFontSize = (
-                    maxHeight.value * 0.96f /
-                        (cassetteLabel.length.coerceAtLeast(1) * 0.52f)
-                    ).coerceIn(4f, 16f).sp
-                Text(
-                    text = cassetteLabel,
-                    color = Color(0xFF174EA6),
-                    fontSize = labelFontSize,
-                    fontFamily = FontFamily(Font(R.font.neucha)),
-                    fontWeight = FontWeight.Normal,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Clip,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.requiredWidth(maxHeight).graphicsLayer { rotationZ = 270f }
-                )
-                Text(
-                    "A",
-                    color = Color(0xFF17191A),
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.align(Alignment.BottomCenter).graphicsLayer { rotationZ = 270f }
-                )
-            }
+            CassetteLabel(
+                track = track,
+                modifier = Modifier.weight(0.80f).fillMaxHeight()
+            )
 
-            // Dark central cassette mechanism, with recessed reel wells and a glass tape window.
-            Column(
-                Modifier.weight(1.7f).fillMaxHeight()
-                    .padding(vertical = 8.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(Color(0xFF07131B))
-                    .border(1.5.dp, Color(0xFF53616A), RoundedCornerShape(5.dp))
-                    .padding(horizontal = 7.dp, vertical = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(1.dp)
-            ) {
-                CassetteReel(isPlaying, Modifier.fillMaxWidth().weight(0.37f))
-                CassetteTape(
-                    Modifier.weight(0.26f)
-                        .fillMaxWidth(0.58f)
-                        .aspectRatio(13f / 26f)
-                        // Stretch only the window vertically; reel layout and horizontal size stay fixed.
-                        .graphicsLayer { scaleY = 1.25f }
-                        .align(Alignment.CenterHorizontally)
-                )
-                CassetteReel(isPlaying, Modifier.fillMaxWidth().weight(0.37f))
-            }
+            CassetteCentreColumn(
+                isPlaying = isPlaying,
+                progress = progress.coerceIn(0f, 1f),
+                modifier = Modifier.weight(1.55f).fillMaxHeight()
+            )
 
-            // Branding stays at the top; the inspection-hole group is centered vertically.
-            Box(
-                Modifier.weight(0.72f).fillMaxHeight()
-                    .padding(start = 5.dp, top = 10.dp, bottom = 10.dp)
-            ) {
-                Column(
-                    Modifier.align(Alignment.TopCenter),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text("TDK", color = Color(0xFFE1E7E8), fontSize = 11.sp, fontWeight = FontWeight.Black)
-                    Text(
-                        "NORMAL BIAS 120µs • EQ A90",
-                        color = Color(0xFFD8E0E2),
-                        fontSize = 5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.graphicsLayer { rotationZ = 270f }
-                    )
-                }
-                Column(
-                    Modifier.align(Alignment.Center),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    repeat(2) {
-                        Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFF03080C))
-                            .border(1.dp, Color(0xFF52616A), CircleShape))
-                    }
-                    Box(
-                        Modifier.size(24.dp).clip(RoundedCornerShape(2.dp))
-                            .background(Color(0xFF070D12))
-                            .border(2.dp, Color(0xFF77828A), RoundedCornerShape(2.dp))
-                    )
-                    repeat(2) {
-                        Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFF03080C))
-                            .border(1.dp, Color(0xFF52616A), CircleShape))
-                    }
-                }
-            }
+            CassetteBranding(
+                modifier = Modifier.weight(0.50f).fillMaxHeight()
+            )
+
+            CassetteHeadPanel(
+                modifier = Modifier.weight(0.55f).fillMaxHeight()
+            )
         }
 
-        // Four recessed metal screws in the cassette shell.
+        // Soft vignette and edge light over the whole shell, like a studio
+        // photo on black: bright top/left rim, falling to shadow at the edges.
+        Canvas(Modifier.fillMaxSize().clip(shellShape)) {
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        Color.Transparent,
+                        Color.Black.copy(alpha = 0.10f),
+                        Color.Black.copy(alpha = 0.34f)
+                    ),
+                    center = center,
+                    radius = size.maxDimension * 0.72f
+                )
+            )
+            drawLine(
+                color = Color.White.copy(alpha = 0.22f),
+                start = Offset(2.dp.toPx(), 1.dp.toPx()),
+                end = Offset(size.width - 2.dp.toPx(), 1.dp.toPx()),
+                strokeWidth = 1.dp.toPx()
+            )
+            drawLine(
+                color = Color.White.copy(alpha = 0.10f),
+                start = Offset(1.dp.toPx(), 2.dp.toPx()),
+                end = Offset(1.dp.toPx(), size.height - 2.dp.toPx()),
+                strokeWidth = 1.dp.toPx()
+            )
+            drawLine(
+                color = Color.Black.copy(alpha = 0.5f),
+                start = Offset(2.dp.toPx(), size.height - 1.dp.toPx()),
+                end = Offset(size.width - 2.dp.toPx(), size.height - 1.dp.toPx()),
+                strokeWidth = 1.2.dp.toPx()
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.028f),
+                radius = size.width * 0.35f,
+                center = Offset(size.width * 0.25f, size.height * 0.16f)
+            )
+        }
+
+        // Four recessed Phillips screws in the corners, each turned a little
+        // differently, as screws on a real shell never line up.
         Column(Modifier.fillMaxSize().padding(4.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                CassetteScrew()
-                CassetteScrew()
+                CassetteScrew(rotation = 24f)
+                CassetteScrew(rotation = 78f)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                CassetteScrew()
-                CassetteScrew()
+                CassetteScrew(rotation = 141f)
+                CassetteScrew(rotation = 312f)
             }
         }
     }
 }
 
 @Composable
-private fun CassetteTape(modifier: Modifier = Modifier) {
+private fun CassetteLabel(track: Track, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(3.dp)
+    BoxWithConstraints(
+        modifier = modifier
+            .shadow(2.dp, shape)
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFFF2EDE0),
+                        Color(0xFFECE6D6),
+                        Color(0xFFE3DBC8)
+                    )
+                )
+            )
+            .border(1.dp, Color(0xFF9A9584), shape),
+        contentAlignment = Alignment.Center
+    ) {
+        // Paper grain: deterministic speckles and fibres over the cream stock.
+        Canvas(Modifier.fillMaxSize()) {
+            val rnd = Random(99)
+            repeat(320) {
+                val x = rnd.nextFloat() * size.width
+                val y = rnd.nextFloat() * size.height
+                val dotAlpha = 0.03f + rnd.nextFloat() * 0.06f
+                drawCircle(
+                    color = if (rnd.nextBoolean()) {
+                        Color(0xFF8A8171).copy(alpha = dotAlpha)
+                    } else {
+                        Color(0xFF5B5648).copy(alpha = dotAlpha)
+                    },
+                    radius = 0.4.dp.toPx() + rnd.nextFloat() * 0.8.dp.toPx(),
+                    center = Offset(x, y)
+                )
+            }
+            repeat(50) {
+                val x = rnd.nextFloat() * size.width
+                val y = rnd.nextFloat() * size.height
+                val len = 2.dp.toPx() + rnd.nextFloat() * 5.dp.toPx()
+                drawLine(
+                    color = Color(0xFF7A7360).copy(alpha = 0.05f + rnd.nextFloat() * 0.05f),
+                    start = Offset(x, y),
+                    end = Offset(x + len * 0.3f, y + len),
+                    strokeWidth = 0.6.dp.toPx()
+                )
+            }
+        }
+
+        // Characteristic red edge stripes, proportional to the label width.
+        val stripeWidth = maxWidth * 0.11f
+        Box(
+            Modifier.align(Alignment.CenterStart).fillMaxHeight().width(stripeWidth)
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(Color(0xFFE04434), CassetteRed, Color(0xFFC23225))
+                    )
+                )
+        )
+        Box(
+            Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(stripeWidth)
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(Color(0xFFC23225), CassetteRed, Color(0xFFE04434))
+                    )
+                )
+        )
+
+        val cassetteLabel = "${track.artist} — ${track.title}"
+        // The rotated label uses the full height of the cream paper area.
+        // Shrink the type for long artist/title combinations instead of clipping the text.
+        val labelFontSize = (
+            maxHeight.value * 0.96f /
+                (cassetteLabel.length.coerceAtLeast(1) * 0.52f)
+            ).coerceIn(4f, 16f).sp
+        Text(
+            text = cassetteLabel,
+            color = Color(0xFF174EA6),
+            fontSize = labelFontSize,
+            fontFamily = FontFamily(Font(R.font.neucha)),
+            fontWeight = FontWeight.Normal,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Clip,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.requiredWidth(maxHeight).graphicsLayer { rotationZ = 270f }
+        )
+
+        // Black side-A box at the foot of the label, letter turned along the label.
+        Box(
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp)
+                .size(17.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(Color(0xFF141518)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                "A",
+                color = Color(0xFFF0EBDD),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.graphicsLayer { rotationZ = 270f }
+            )
+        }
+    }
+}
+
+@Composable
+private fun CassetteCentreColumn(
+    isPlaying: Boolean,
+    progress: Float,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(5.dp)
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF1E2227),
+                        Color(0xFF0C0E11),
+                        Color(0xFF16191E)
+                    )
+                )
+            )
+            .border(1.dp, Color(0xFF3D434B), shape)
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        CassetteRibbedStrip(
+            Modifier.weight(0.07f).fillMaxWidth(0.88f).align(Alignment.CenterHorizontally)
+        )
+        CassetteReel(
+            isPlaying = isPlaying,
+            tapeAmount = 1f - progress,
+            modifier = Modifier.weight(0.33f).fillMaxWidth()
+        )
+        CassetteTape(
+            progress = progress,
+            modifier = Modifier.weight(0.20f).fillMaxWidth(0.64f).align(Alignment.CenterHorizontally)
+        )
+        CassetteReel(
+            isPlaying = isPlaying,
+            tapeAmount = progress,
+            modifier = Modifier.weight(0.33f).fillMaxWidth()
+        )
+        CassetteRibbedStrip(
+            Modifier.weight(0.07f).fillMaxWidth(0.88f).align(Alignment.CenterHorizontally)
+        )
+    }
+}
+
+/** Grey ribbed rectangle closing the top/bottom of the centre mechanism. */
+@Composable
+private fun CassetteRibbedStrip(modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(2.dp)
+    Box(
+        modifier.clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF3C4148), Color(0xFF22252B), Color(0xFF31353C))
+                )
+            )
+            .border(1.dp, Color(0xFF05070A), shape)
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val step = 2.dp.toPx()
+            var x = step
+            while (x < size.width) {
+                drawLine(
+                    color = Color.Black.copy(alpha = 0.35f),
+                    start = Offset(x, 0f),
+                    end = Offset(x, size.height),
+                    strokeWidth = 0.8.dp.toPx()
+                )
+                drawLine(
+                    color = Color.White.copy(alpha = 0.10f),
+                    start = Offset(x + 0.8.dp.toPx(), 0f),
+                    end = Offset(x + 0.8.dp.toPx(), size.height),
+                    strokeWidth = 0.6.dp.toPx()
+                )
+                x += step
+            }
+        }
+    }
+}
+
+/**
+ * Printed brand column: white lettering running bottom-to-top along the long
+ * axis of the cassette, drawn with the native canvas so every line can sit
+ * exactly where it sits on the reference shell.
+ */
+@Composable
+private fun CassetteBranding(modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(4.dp)
+    Box(
+        modifier
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF1C1E23), Color(0xFF121317), Color(0xFF1A1C20))
+                )
+            )
+            .border(1.dp, Color(0xFF33363D), shape)
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val canvas = drawContext.canvas.nativeCanvas
+
+            fun verticalText(
+                text: String,
+                x: Float,
+                y: Float,
+                textSize: Float,
+                style: Int,
+                spacing: Float = 0f
+            ) {
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = android.graphics.Color.rgb(233, 235, 238)
+                    this.textSize = textSize
+                    typeface = Typeface.create(Typeface.SANS_SERIF, style)
+                    this.letterSpacing = spacing
+                    textAlign = Paint.Align.CENTER
+                }
+                canvas.save()
+                canvas.translate(x, y)
+                canvas.rotate(-90f)
+                canvas.drawText(text, 0f, textSize * 0.35f, paint)
+                canvas.restore()
+            }
+
+            verticalText(
+                "MADE IN JAPAN",
+                size.width * 0.68f,
+                size.height * 0.20f,
+                size.width * 0.20f,
+                Typeface.NORMAL,
+                0.12f
+            )
+            verticalText(
+                "A|90",
+                size.width * 0.52f,
+                size.height * 0.375f,
+                size.width * 0.60f,
+                Typeface.BOLD
+            )
+            verticalText(
+                "Normal Bias 120µs EQ",
+                size.width * 0.38f,
+                size.height * 0.56f,
+                size.width * 0.27f,
+                Typeface.NORMAL,
+                0.02f
+            )
+            verticalText(
+                "TDK",
+                size.width * 0.52f,
+                size.height * 0.735f,
+                size.width * 0.66f,
+                Typeface.BOLD
+            )
+
+            // Diamond maker's mark below the TDK lettering.
+            val diamondCenter = Offset(size.width * 0.52f, size.height * 0.825f)
+            val diamondRadius = size.width * 0.30f
+            val diamond = Path().apply {
+                moveTo(diamondCenter.x, diamondCenter.y - diamondRadius)
+                lineTo(diamondCenter.x + diamondRadius, diamondCenter.y)
+                lineTo(diamondCenter.x, diamondCenter.y + diamondRadius)
+                lineTo(diamondCenter.x - diamondRadius, diamondCenter.y)
+                close()
+            }
+            val diamondStroke = maxOf(0.8.dp.toPx(), size.width * 0.05f)
+            drawPath(
+                path = diamond,
+                color = Color(0xFFE9EBEE),
+                style = Stroke(width = diamondStroke)
+            )
+            listOf(
+                Offset(diamondCenter.x, diamondCenter.y - diamondRadius),
+                Offset(diamondCenter.x + diamondRadius, diamondCenter.y),
+                Offset(diamondCenter.x, diamondCenter.y + diamondRadius),
+                Offset(diamondCenter.x - diamondRadius, diamondCenter.y)
+            ).forEach { vertex ->
+                drawLine(
+                    color = Color(0xFFE9EBEE).copy(alpha = 0.8f),
+                    start = diamondCenter,
+                    end = vertex,
+                    strokeWidth = diamondStroke * 0.7f
+                )
+            }
+            drawLine(
+                color = Color(0xFFE9EBEE).copy(alpha = 0.8f),
+                start = Offset(diamondCenter.x - diamondRadius, diamondCenter.y),
+                end = Offset(diamondCenter.x + diamondRadius, diamondCenter.y),
+                strokeWidth = diamondStroke * 0.7f
+            )
+        }
+    }
+}
+
+/**
+ * Head-access panel on the right edge of the shell: trapezoidal recess with
+ * diagonal grooves, four oval inspection holes, centre screw and the small
+ * triangular marker window at the top.
+ */
+@Composable
+private fun CassetteHeadPanel(modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(4.dp)
+    Box(
+        modifier
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF2B2E34), Color(0xFF17191D), Color(0xFF23262C))
+                )
+            )
+            .border(1.dp, Color(0xFF3F434B), shape)
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+
+            // Fine vertical moulding ribs, denser than on the outer shell.
+            val ribStep = 2.dp.toPx()
+            var ribX = ribStep
+            while (ribX < w) {
+                drawLine(
+                    color = Color.White.copy(alpha = 0.05f),
+                    start = Offset(ribX, 0f),
+                    end = Offset(ribX, h),
+                    strokeWidth = 0.7.dp.toPx()
+                )
+                drawLine(
+                    color = Color.Black.copy(alpha = 0.16f),
+                    start = Offset(ribX + 0.8.dp.toPx(), 0f),
+                    end = Offset(ribX + 0.8.dp.toPx(), h),
+                    strokeWidth = 0.7.dp.toPx()
+                )
+                ribX += ribStep
+            }
+
+            // Trapezoidal recess: diagonal cut corners on the panel's left side.
+            val panel = Path().apply {
+                moveTo(w * 0.20f, h * 0.04f)
+                lineTo(w * 0.97f, h * 0.04f)
+                lineTo(w * 0.97f, h * 0.96f)
+                lineTo(w * 0.20f, h * 0.96f)
+                lineTo(w * 0.045f, h * 0.81f)
+                lineTo(w * 0.045f, h * 0.19f)
+                close()
+            }
+            drawPath(
+                path = panel,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF32363E),
+                        Color(0xFF1E2025),
+                        Color(0xFF282B31)
+                    ),
+                    startY = 0f,
+                    endY = h
+                )
+            )
+            drawPath(
+                path = panel,
+                color = Color.Black.copy(alpha = 0.65f),
+                style = Stroke(width = 1.2.dp.toPx())
+            )
+
+            // Small marker window at the top: dot over a triangle.
+            val windowLeft = w * 0.10f
+            val windowTop = h * 0.045f
+            val windowWidth = w * 0.58f
+            val windowHeight = h * 0.078f
+            drawRoundRect(
+                color = Color(0xFF0B0C0E),
+                topLeft = Offset(windowLeft, windowTop),
+                size = Size(windowWidth, windowHeight),
+                cornerRadius = CornerRadius(2.dp.toPx()),
+                style = Stroke(width = 1.dp.toPx())
+            )
+            val markerCenterX = windowLeft + windowWidth * 0.5f
+            drawCircle(
+                color = Color(0xFF3A3D42),
+                radius = w * 0.055f,
+                center = Offset(markerCenterX, windowTop + windowHeight * 0.24f)
+            )
+            val triangle = Path().apply {
+                moveTo(markerCenterX - windowWidth * 0.28f, windowTop + windowHeight * 0.82f)
+                lineTo(markerCenterX + windowWidth * 0.28f, windowTop + windowHeight * 0.82f)
+                lineTo(markerCenterX, windowTop + windowHeight * 0.42f)
+                close()
+            }
+            drawPath(path = triangle, color = Color(0xFF777C82))
+
+            // Diagonal grooves separating the middle section of the panel.
+            fun groove(fromY: Float, toY: Float) {
+                drawLine(
+                    color = Color.Black.copy(alpha = 0.7f),
+                    start = Offset(w * 0.02f, h * fromY),
+                    end = Offset(w * 0.98f, h * toY),
+                    strokeWidth = 1.8.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = Color.White.copy(alpha = 0.13f),
+                    start = Offset(w * 0.02f, h * fromY + 2.dp.toPx()),
+                    end = Offset(w * 0.98f, h * toY + 2.dp.toPx()),
+                    strokeWidth = 1.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+            groove(0.27f, 0.185f)
+            groove(0.73f, 0.815f)
+
+            // Four oval inspection holes along the right side of the panel.
+            listOf(0.335f, 0.41f, 0.59f, 0.665f).forEach { centerYFraction ->
+                val holeCenterX = w * 0.68f
+                val holeCenterY = h * centerYFraction
+                val radiusX = w * 0.27f
+                val radiusY = w * 0.23f
+                val holeTopLeft = Offset(holeCenterX - radiusX, holeCenterY - radiusY)
+                val holeSize = Size(radiusX * 2f, radiusY * 2f)
+
+                // Lower rim light catching the bevel of the hole.
+                drawOval(
+                    color = Color.White.copy(alpha = 0.12f),
+                    topLeft = Offset(holeTopLeft.x, holeTopLeft.y + 1.2.dp.toPx()),
+                    size = holeSize
+                )
+                drawOval(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFF050607),
+                            Color(0xFF111318),
+                            Color(0xFF2A2D33)
+                        ),
+                        center = Offset(holeCenterX, holeCenterY),
+                        radius = radiusX * 1.5f
+                    ),
+                    topLeft = holeTopLeft,
+                    size = holeSize
+                )
+                // Deep shadow inside the top of the hole.
+                drawOval(
+                    color = Color.Black.copy(alpha = 0.55f),
+                    topLeft = Offset(
+                        holeCenterX - radiusX * 0.68f,
+                        holeCenterY - radiusY * 0.78f
+                    ),
+                    size = Size(radiusX * 1.36f, radiusY * 1.05f)
+                )
+                drawArc(
+                    color = Color.White.copy(alpha = 0.22f),
+                    startAngle = 20f,
+                    sweepAngle = 140f,
+                    useCenter = false,
+                    topLeft = holeTopLeft,
+                    size = holeSize,
+                    style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+
+            // Centre screw of the head panel.
+            drawCassetteScrewAt(
+                center = Offset(w * 0.30f, h * 0.5f),
+                radius = w * 0.21f,
+                rotation = 35f
+            )
+
+            // Dust settled on the panel.
+            val rnd = Random(517)
+            repeat(70) {
+                drawCircle(
+                    color = Color(0xFF9AA0A3).copy(alpha = 0.03f + rnd.nextFloat() * 0.05f),
+                    radius = 0.4.dp.toPx() + rnd.nextFloat() * 0.7.dp.toPx(),
+                    center = Offset(rnd.nextFloat() * w, rnd.nextFloat() * h)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CassetteTape(progress: Float, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val outerRadius = 4.dp.toPx()
-        val frameBrush = Brush.linearGradient(
-            colors = listOf(Color(0xFF657078), Color(0xFF111C23), Color(0xFF02090F)),
-            start = androidx.compose.ui.geometry.Offset.Zero,
-            end = androidx.compose.ui.geometry.Offset(w, h)
-        )
+        val corner = 5.dp.toPx()
+
         // Deep recessed bezel around the clear tape window.
         drawRoundRect(
-            brush = frameBrush,
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(outerRadius)
+            brush = Brush.linearGradient(
+                colors = listOf(Color(0xFF565E66), Color(0xFF11161C), Color(0xFF262C33)),
+                start = Offset.Zero,
+                end = Offset(w, h)
+            ),
+            cornerRadius = CornerRadius(corner)
         )
         drawRoundRect(
-            color = Color(0xFF050A0F),
-            topLeft = androidx.compose.ui.geometry.Offset(w * 0.045f, h * 0.025f),
-            size = androidx.compose.ui.geometry.Size(w * 0.91f, h * 0.95f),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(outerRadius * 0.65f)
+            color = Color(0xFF05080B),
+            topLeft = Offset(w * 0.04f, h * 0.022f),
+            size = Size(w * 0.92f, h * 0.956f),
+            cornerRadius = CornerRadius(corner * 0.7f)
         )
 
-        val left = w * 0.105f
-        val right = w * 0.895f
+        val left = w * 0.10f
+        val right = w * 0.89f
         val top = h * 0.055f
         val bottom = h * 0.945f
         val innerWidth = right - left
         val innerHeight = bottom - top
 
-        // Slightly smoky transparent glass, brighter toward the center.
+        // Smoky glass behind the tape pack.
         drawRoundRect(
             brush = Brush.verticalGradient(
-                colors = listOf(Color(0xFF26343A), Color(0xFF819094), Color(0xFF26343A)),
+                colors = listOf(Color(0xFF39454B), Color(0xFF8B9593), Color(0xFF39454B)),
                 startY = top,
                 endY = bottom
             ),
-            topLeft = androidx.compose.ui.geometry.Offset(left, top),
-            size = androidx.compose.ui.geometry.Size(innerWidth, innerHeight),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx())
+            topLeft = Offset(left, top),
+            size = Size(innerWidth, innerHeight),
+            cornerRadius = CornerRadius(2.dp.toPx())
         )
 
-        // Tape wound on the upper and lower hubs, with curved exposed edges.
+        // Tape packs: most of the tape sits on the lower reel at the start and
+        // migrates to the upper one as the track plays (and back on rewind).
+        val clampedProgress = progress.coerceIn(0f, 1f)
+        val upperPack = 0.42f - 0.26f * clampedProgress
+        val lowerPack = 0.16f + 0.26f * clampedProgress
+
         val upperSpool = Path().apply {
             moveTo(left, top)
             lineTo(right, top)
-            lineTo(right, top + innerHeight * 0.31f)
-            quadraticTo(w * 0.5f, top + innerHeight * 0.43f, left, top + innerHeight * 0.31f)
+            lineTo(right, top + innerHeight * upperPack)
+            quadraticTo(w * 0.5f, top + innerHeight * (upperPack + 0.12f), left, top + innerHeight * upperPack)
             close()
         }
         drawPath(
-            upperSpool,
-            Brush.verticalGradient(
-                colors = listOf(Color(0xFF17191A), Color(0xFF514943), Color(0xFF292725)),
+            path = upperSpool,
+            brush = Brush.verticalGradient(
+                colors = listOf(Color(0xFF141210), Color(0xFF4A4038), Color(0xFF27211D)),
                 startY = top,
-                endY = top + innerHeight * 0.43f
+                endY = top + innerHeight * (upperPack + 0.12f)
             )
         )
+
         val lowerSpool = Path().apply {
-            moveTo(left, bottom - innerHeight * 0.31f)
-            quadraticTo(w * 0.5f, bottom - innerHeight * 0.43f, right, bottom - innerHeight * 0.31f)
+            moveTo(left, bottom - innerHeight * lowerPack)
+            quadraticTo(w * 0.5f, bottom - innerHeight * (lowerPack + 0.12f), right, bottom - innerHeight * lowerPack)
             lineTo(right, bottom)
             lineTo(left, bottom)
             close()
         }
         drawPath(
-            lowerSpool,
-            Brush.verticalGradient(
-                colors = listOf(Color(0xFF292725), Color(0xFF514943), Color(0xFF17191A)),
-                startY = bottom - innerHeight * 0.43f,
+            path = lowerSpool,
+            brush = Brush.verticalGradient(
+                colors = listOf(Color(0xFF27211D), Color(0xFF4A4038), Color(0xFF141210)),
+                startY = bottom - innerHeight * (lowerPack + 0.12f),
                 endY = bottom
             )
         )
 
-        // The loose magnetic tape between the reels: a curved, translucent grey-blue strip.
+        // Fine winding lines on the wound tape.
+        for (index in 0..24) {
+            val y = top + innerHeight * (0.03f + index * 0.04f)
+            val inUpperPack = y < top + innerHeight * (upperPack + 0.05f)
+            val inLowerPack = y > bottom - innerHeight * (lowerPack + 0.05f)
+            if (inUpperPack || inLowerPack) {
+                drawLine(
+                    color = Color(0xFFCBBFAE).copy(alpha = if (index % 3 == 0) 0.13f else 0.05f),
+                    start = Offset(left + innerWidth * 0.05f, y),
+                    end = Offset(right - innerWidth * 0.05f, y),
+                    strokeWidth = 0.7.dp.toPx()
+                )
+            }
+        }
+
+        // The exposed strip of tape between the packs: curved at both edges.
+        val exposedTopY = top + innerHeight * upperPack
+        val exposedBottomY = bottom - innerHeight * lowerPack
         val exposedTape = Path().apply {
-            moveTo(left, top + innerHeight * 0.32f)
-            quadraticTo(w * 0.5f, top + innerHeight * 0.43f, right, top + innerHeight * 0.32f)
-            lineTo(right, bottom - innerHeight * 0.32f)
-            quadraticTo(w * 0.5f, bottom - innerHeight * 0.43f, left, bottom - innerHeight * 0.32f)
+            moveTo(left, exposedTopY)
+            quadraticTo(w * 0.5f, top + innerHeight * (upperPack + 0.12f), right, exposedTopY)
+            lineTo(right, exposedBottomY)
+            quadraticTo(w * 0.5f, bottom - innerHeight * (lowerPack + 0.12f), left, exposedBottomY)
             close()
         }
         drawPath(
-            exposedTape,
-            Brush.verticalGradient(
-                colors = listOf(Color(0xFF66777A), Color(0xFFB2BFC0), Color(0xFF718185)),
-                startY = top + innerHeight * 0.3f,
-                endY = bottom - innerHeight * 0.3f
+            path = exposedTape,
+            brush = Brush.verticalGradient(
+                colors = listOf(Color(0xFF7E8B8C), Color(0xFFC3CCCA), Color(0xFF8A9595)),
+                startY = exposedTopY,
+                endY = exposedBottomY
             )
         )
         drawPath(
-            exposedTape,
-            color = Color(0xFF18252B).copy(alpha = 0.55f),
-            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx())
+            path = exposedTape,
+            color = Color(0xFF18252B).copy(alpha = 0.45f),
+            style = Stroke(width = 1.dp.toPx())
         )
 
-        // Fine horizontal texture on the wound tape and soft reflections on the glass.
-        for (index in 0..18) {
-            val y = top + innerHeight * (0.04f + index * 0.051f)
-            drawLine(
-                color = Color(0xFFCBD0CB).copy(alpha = if (index % 3 == 0) 0.13f else 0.055f),
-                start = androidx.compose.ui.geometry.Offset(left + innerWidth * 0.06f, y),
-                end = androidx.compose.ui.geometry.Offset(right - innerWidth * 0.08f, y),
-                strokeWidth = 0.7.dp.toPx()
-            )
-        }
-
-        // Narrow guide rail and tiny tape-position marks on the right, like the reference.
+        // Narrow guide rail and tiny tape-position marks on the right.
         drawRect(
             brush = Brush.horizontalGradient(
-                colors = listOf(Color(0xFF101A20), Color(0xFF9BA4A1), Color(0xFF263239))
+                colors = listOf(Color(0xFF101A20), Color(0xFFA6B0AA), Color(0xFF263239))
             ),
-            topLeft = androidx.compose.ui.geometry.Offset(right - w * 0.075f, top),
-            size = androidx.compose.ui.geometry.Size(w * 0.075f, innerHeight)
+            topLeft = Offset(right - w * 0.085f, top),
+            size = Size(w * 0.085f, innerHeight)
         )
         for (index in 0..5) {
             val y = top + innerHeight * (0.08f + index * 0.168f)
             drawLine(
-                color = Color(0xFFB6A88D).copy(alpha = 0.75f),
-                start = androidx.compose.ui.geometry.Offset(right - w * 0.07f, y),
-                end = androidx.compose.ui.geometry.Offset(right - w * 0.012f, y),
+                color = Color(0xFFC8BFA8).copy(alpha = 0.75f),
+                start = Offset(right - w * 0.078f, y),
+                end = Offset(right - w * 0.014f, y),
                 strokeWidth = 1.dp.toPx()
             )
         }
 
-        // Beveled inner edge and a narrow highlight along the left side.
+        // Diagonal sheen of the window glass.
+        val sheen = Path().apply {
+            moveTo(left + innerWidth * 0.08f, bottom)
+            lineTo(left + innerWidth * 0.42f, bottom)
+            lineTo(left + innerWidth * 0.78f, top)
+            lineTo(left + innerWidth * 0.44f, top)
+            close()
+        }
+        drawPath(path = sheen, color = Color.White.copy(alpha = 0.07f))
+        val sheenThin = Path().apply {
+            moveTo(left + innerWidth * 0.50f, bottom)
+            lineTo(left + innerWidth * 0.60f, bottom)
+            lineTo(left + innerWidth * 0.94f, top)
+            lineTo(left + innerWidth * 0.84f, top)
+            close()
+        }
+        drawPath(path = sheenThin, color = Color.White.copy(alpha = 0.05f))
+
+        // Beveled inner edge, left highlight and corner screws of the window.
         drawRoundRect(
             color = Color(0xFF050A0F),
-            topLeft = androidx.compose.ui.geometry.Offset(left, top),
-            size = androidx.compose.ui.geometry.Size(innerWidth, innerHeight),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()),
-            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2.dp.toPx())
+            topLeft = Offset(left, top),
+            size = Size(innerWidth, innerHeight),
+            cornerRadius = CornerRadius(2.dp.toPx()),
+            style = Stroke(width = 1.2.dp.toPx())
         )
         drawLine(
             color = Color.White.copy(alpha = 0.18f),
-            start = androidx.compose.ui.geometry.Offset(left + 1.dp.toPx(), top + 2.dp.toPx()),
-            end = androidx.compose.ui.geometry.Offset(left + 1.dp.toPx(), bottom - 2.dp.toPx()),
+            start = Offset(left + 1.dp.toPx(), top + 2.dp.toPx()),
+            end = Offset(left + 1.dp.toPx(), bottom - 2.dp.toPx()),
             strokeWidth = 1.dp.toPx()
         )
+        listOf(
+            Offset(w * 0.055f, h * 0.045f),
+            Offset(w * 0.945f, h * 0.045f),
+            Offset(w * 0.055f, h * 0.955f),
+            Offset(w * 0.945f, h * 0.955f)
+        ).forEach { screwCenter ->
+            drawCircle(color = Color(0xFF596068), radius = 1.4.dp.toPx(), center = screwCenter)
+            drawCircle(color = Color(0xFF14171B), radius = 0.7.dp.toPx(), center = screwCenter)
+        }
     }
 }
 
 @Composable
-private fun CassetteReel(isPlaying: Boolean, modifier: Modifier = Modifier) {
+private fun CassetteReel(isPlaying: Boolean, tapeAmount: Float, modifier: Modifier = Modifier) {
     if (isPlaying) {
         val transition = rememberInfiniteTransition(label = "cassette_reel")
         val rotation by transition.animateFloat(
@@ -599,51 +1073,327 @@ private fun CassetteReel(isPlaying: Boolean, modifier: Modifier = Modifier) {
             ),
             label = "cassette_reel_rotation"
         )
-        ReelDrawing(rotation, modifier)
+        ReelDrawing(rotation, tapeAmount, modifier)
     } else {
-        ReelDrawing(0f, modifier)
+        ReelDrawing(0f, tapeAmount, modifier)
     }
 }
 
 @Composable
-private fun ReelDrawing(rotation: Float, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier.aspectRatio(1f)) {
-        val radius = size.minDimension * 0.29f
-        val center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
+private fun ReelDrawing(rotation: Float, tapeAmount: Float, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val minDimension = size.minDimension
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val wellRadius = minDimension * 0.47f
+        val hubRadius = minDimension * 0.34f
+
+        // Recessed reel well: cast shadow, dark bowl and concentric grooves.
+        drawCircle(
+            color = Color.Black.copy(alpha = 0.55f),
+            radius = wellRadius,
+            center = Offset(center.x, center.y + 2.dp.toPx())
+        )
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(Color(0xFFFFFFFF), Color(0xFFD8E0E0), Color(0xFF89979A)),
+                colors = listOf(Color(0xFF3A3F46), Color(0xFF17191D), Color(0xFF050607)),
                 center = center,
-                radius = radius * 1.15f
+                radius = wellRadius * 1.3f
             ),
-            radius = radius,
+            radius = wellRadius,
             center = center
         )
-        drawCircle(Color(0xFF071017), radius * 1.08f, center, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx()))
-        drawCircle(Color(0xFF64747A), radius, center, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
-        drawCircle(Color(0xFFB6C0C0), radius * 0.82f, center, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
-        drawCircle(Color(0xFF101A20), radius * 0.27f, center)
+        drawCircle(
+            color = Color.White.copy(alpha = 0.07f),
+            radius = wellRadius * 0.88f,
+            center = center,
+            style = Stroke(width = 1.dp.toPx())
+        )
+        drawCircle(
+            color = Color.Black.copy(alpha = 0.6f),
+            radius = wellRadius * 0.82f,
+            center = center,
+            style = Stroke(width = 1.dp.toPx())
+        )
+
+        // Dark tape wound around the hub: the ring grows as tape migrates to
+        // this reel, with faint winding circles on its surface.
+        val amount = tapeAmount.coerceIn(0f, 1f)
+        val tapeOuterRadius = hubRadius + (wellRadius - hubRadius) * (0.18f + 0.72f * amount)
+        if (amount > 0.03f) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFF4C423A), Color(0xFF2B2420), Color(0xFF171310)),
+                    center = center,
+                    radius = tapeOuterRadius * 1.4f
+                ),
+                radius = tapeOuterRadius,
+                center = center
+            )
+            var ringRadius = hubRadius + 1.dp.toPx()
+            while (ringRadius < tapeOuterRadius - 0.5.dp.toPx()) {
+                drawCircle(
+                    color = Color(0xFFCBBFAE).copy(alpha = 0.07f),
+                    radius = ringRadius,
+                    center = center,
+                    style = Stroke(width = 0.7.dp.toPx())
+                )
+                ringRadius += 1.6.dp.toPx()
+            }
+        }
+
+        // Milky translucent hub, glossy light falling from the top-left.
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFFFFFFF),
+                    Color(0xFFEDEEEA),
+                    Color(0xFFC9CCC8),
+                    Color(0xFF9FA6A4)
+                ),
+                center = Offset(center.x - hubRadius * 0.28f, center.y - hubRadius * 0.28f),
+                radius = hubRadius * 1.45f
+            ),
+            radius = hubRadius,
+            center = center
+        )
+        drawCircle(
+            color = Color.White.copy(alpha = 0.45f),
+            radius = hubRadius * 0.95f,
+            center = center,
+            style = Stroke(width = 1.dp.toPx())
+        )
+        drawCircle(
+            color = Color.Black.copy(alpha = 0.18f),
+            radius = hubRadius,
+            center = center,
+            style = Stroke(width = 1.dp.toPx())
+        )
+
+        // Six soft moulded teeth inside the hub rim — they read as gentle
+        // shadows on the real cassette, and carry the rotation when playing.
         rotate(rotation, center) {
             repeat(6) { index ->
                 rotate(index * 60f, center) {
                     drawRoundRect(
-                        color = Color(0xFF17161C),
-                        topLeft = androidx.compose.ui.geometry.Offset(center.x - radius * 0.13f, center.y - radius * 0.53f),
-                        size = androidx.compose.ui.geometry.Size(radius * 0.26f, radius * 0.25f),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius * 0.035f)
+                        color = Color(0xFFB4B8B4),
+                        topLeft = Offset(center.x - hubRadius * 0.09f, center.y - hubRadius * 0.88f),
+                        size = Size(hubRadius * 0.18f, hubRadius * 0.15f),
+                        cornerRadius = CornerRadius(hubRadius * 0.035f)
+                    )
+                    drawRoundRect(
+                        color = Color(0xFF83877F).copy(alpha = 0.6f),
+                        topLeft = Offset(center.x - hubRadius * 0.09f, center.y - hubRadius * 0.88f),
+                        size = Size(hubRadius * 0.18f, hubRadius * 0.15f),
+                        cornerRadius = CornerRadius(hubRadius * 0.035f),
+                        style = Stroke(width = 0.7.dp.toPx())
                     )
                 }
             }
         }
-        drawCircle(Color(0xFFAAA7B0), radius * 0.09f, center)
+
+        // Centre drive gear: dark toothed hole in the middle of the hub.
+        drawCircle(Color(0xFF2A2C2E), hubRadius * 0.21f, center)
+        rotate(rotation, center) {
+            repeat(6) { index ->
+                rotate(index * 60f, center) {
+                    drawRoundRect(
+                        color = Color(0xFF2A2C2E),
+                        topLeft = Offset(center.x - hubRadius * 0.045f, center.y - hubRadius * 0.26f),
+                        size = Size(hubRadius * 0.09f, hubRadius * 0.10f),
+                        cornerRadius = CornerRadius(hubRadius * 0.02f)
+                    )
+                }
+            }
+        }
+        drawCircle(Color(0xFF8E9291), hubRadius * 0.075f, center)
+        drawCircle(Color.Black.copy(alpha = 0.35f), hubRadius * 0.035f, center)
+
+        // Fixed specular spot on the hub (light source does not rotate).
+        drawCircle(
+            color = Color.White.copy(alpha = 0.32f),
+            radius = hubRadius * 0.26f,
+            center = Offset(center.x - hubRadius * 0.36f, center.y - hubRadius * 0.42f)
+        )
     }
 }
 
 @Composable
-private fun CassetteScrew() {
-    Canvas(Modifier.size(9.dp)) {
-        drawCircle(Color(0xFF888791))
-        drawLine(Color(0xFF44434B), androidx.compose.ui.geometry.Offset(size.width * .25f, size.height * .25f), androidx.compose.ui.geometry.Offset(size.width * .75f, size.height * .75f), 1.2.dp.toPx(), cap = StrokeCap.Round)
+private fun CassetteScrew(rotation: Float) {
+    Canvas(Modifier.size(15.dp)) {
+        drawCassetteScrewAt(
+            center = Offset(size.width / 2f, size.height / 2f),
+            radius = size.minDimension / 2f - 1.dp.toPx(),
+            rotation = rotation
+        )
+    }
+}
+
+private fun DrawScope.drawCassetteScrewAt(center: Offset, radius: Float, rotation: Float) {
+    if (radius <= 0f) return
+
+    drawCircle(
+        color = Color.Black.copy(alpha = 0.45f),
+        radius = radius * 0.96f,
+        center = Offset(center.x, center.y + radius * 0.12f)
+    )
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color(0xFFD9D9D4),
+                Color(0xFF92969B),
+                Color(0xFF4C4F54),
+                Color(0xFF2B2D30)
+            ),
+            center = Offset(center.x - radius * 0.35f, center.y - radius * 0.35f),
+            radius = radius * 1.8f
+        ),
+        radius = radius,
+        center = center
+    )
+    drawCircle(
+        color = Color.Black.copy(alpha = 0.55f),
+        radius = radius,
+        center = center,
+        style = Stroke(width = 1.dp.toPx())
+    )
+    drawArc(
+        color = Color.White.copy(alpha = 0.35f),
+        startAngle = -150f,
+        sweepAngle = 80f,
+        useCenter = false,
+        topLeft = Offset(center.x - radius * 0.78f, center.y - radius * 0.78f),
+        size = Size(radius * 1.56f, radius * 1.56f),
+        style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
+    )
+
+    // Phillips cross, turned by the screw's own angle, with a hairline of
+    // light under it so the recess keeps its depth.
+    rotate(rotation, center) {
+        val crossRadius = radius * 0.52f
+        val crossWidth = maxOf(0.8.dp.toPx(), radius * 0.17f)
+        drawLine(
+            color = Color(0xFF24262A),
+            start = Offset(center.x - crossRadius, center.y),
+            end = Offset(center.x + crossRadius, center.y),
+            strokeWidth = crossWidth,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = Color(0xFF24262A),
+            start = Offset(center.x, center.y - crossRadius),
+            end = Offset(center.x, center.y + crossRadius),
+            strokeWidth = crossWidth,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = Color.White.copy(alpha = 0.18f),
+            start = Offset(center.x - crossRadius, center.y + crossWidth * 0.75f),
+            end = Offset(center.x + crossRadius, center.y + crossWidth * 0.75f),
+            strokeWidth = crossWidth * 0.35f,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = Color.White.copy(alpha = 0.18f),
+            start = Offset(center.x + crossWidth * 0.75f, center.y - crossRadius),
+            end = Offset(center.x + crossWidth * 0.75f, center.y + crossRadius),
+            strokeWidth = crossWidth * 0.35f,
+            cap = StrokeCap.Round
+        )
+    }
+    drawCircle(Color(0xFF1E2022), radius * 0.10f, center)
+}
+
+/** Molded shell texture drawn under the label, mechanism and side panels. */
+private fun DrawScope.drawCassetteShellTexture() {
+    drawRect(
+        brush = Brush.linearGradient(
+            colors = listOf(
+                Color(0xFF33363D),
+                Color(0xFF212329),
+                Color(0xFF15161A),
+                Color(0xFF23252B)
+            ),
+            start = Offset.Zero,
+            end = Offset(size.width, size.height)
+        )
+    )
+
+    // Fine vertical ribs across the whole shell, alternating light and shadow.
+    val ribStep = maxOf(1.5.dp.toPx(), size.width / 110f)
+    val ribCount = (size.width / ribStep).toInt()
+    for (index in 0..ribCount) {
+        val x = index * ribStep
+        drawLine(
+            color = if (index % 2 == 0) {
+                Color.White.copy(alpha = 0.045f)
+            } else {
+                Color.Black.copy(alpha = 0.13f)
+            },
+            start = Offset(x, 0f),
+            end = Offset(x, size.height),
+            strokeWidth = 0.7.dp.toPx()
+        )
+    }
+
+    // Recessed inner panel carrying the label and mechanism, with a beveled
+    // light edge on the top/left and shadow on the bottom/right.
+    val insetX = size.width * 0.045f
+    val insetY = size.height * 0.028f
+    val panelSize = Size(size.width - insetX * 2f, size.height - insetY * 2f)
+    drawRoundRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(Color(0xFF1D1F24), Color(0xFF121317), Color(0xFF191B1F)),
+            startY = insetY,
+            endY = size.height - insetY
+        ),
+        topLeft = Offset(insetX, insetY),
+        size = panelSize,
+        cornerRadius = CornerRadius(8.dp.toPx())
+    )
+    drawRoundRect(
+        color = Color.White.copy(alpha = 0.14f),
+        topLeft = Offset(insetX, insetY),
+        size = panelSize,
+        cornerRadius = CornerRadius(8.dp.toPx()),
+        style = Stroke(width = 1.2.dp.toPx())
+    )
+    drawRoundRect(
+        color = Color.Black.copy(alpha = 0.5f),
+        topLeft = Offset(insetX + 1.5.dp.toPx(), insetY + 1.5.dp.toPx()),
+        size = Size(panelSize.width - 3.dp.toPx(), panelSize.height - 3.dp.toPx()),
+        cornerRadius = CornerRadius(7.dp.toPx()),
+        style = Stroke(width = 1.dp.toPx())
+    )
+
+    // Hairline scratches and settled dust, seeded so the wear is stable.
+    val rnd = Random(421)
+    repeat(80) {
+        val startX = rnd.nextFloat() * size.width
+        val startY = rnd.nextFloat() * size.height
+        val length = 3.dp.toPx() + rnd.nextFloat() * 14.dp.toPx()
+        val scratchAlpha = 0.03f + rnd.nextFloat() * 0.05f
+        drawLine(
+            color = if (rnd.nextBoolean()) {
+                Color.White.copy(alpha = scratchAlpha)
+            } else {
+                Color.Black.copy(alpha = scratchAlpha)
+            },
+            start = Offset(startX, startY),
+            end = Offset(startX + length * 0.18f, startY + length),
+            strokeWidth = 0.6.dp.toPx()
+        )
+    }
+    repeat(220) {
+        val dustAlpha = 0.03f + rnd.nextFloat() * 0.06f
+        drawCircle(
+            color = if (rnd.nextBoolean()) {
+                Color(0xFF9AA0A3).copy(alpha = dustAlpha)
+            } else {
+                Color.Black.copy(alpha = dustAlpha)
+            },
+            radius = 0.4.dp.toPx() + rnd.nextFloat() * 0.8.dp.toPx(),
+            center = Offset(rnd.nextFloat() * size.width, rnd.nextFloat() * size.height)
+        )
     }
 }
 
