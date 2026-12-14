@@ -531,7 +531,8 @@ class PlaybackService : MediaSessionService() {
             ownControllerConnecting = false
             ownControllerState = "failed: " + t.javaClass.simpleName + ": " + t.message +
                 "\n" + Log.getStackTraceString(t)
-            Log.w(TAG, "Own media controller creation failed: " + ownControllerState)
+            Log.w(TAG, "Own media controller could not be created", t)
+            PlaybackDiagnostics.log("own controller creation failed: " + ownControllerState)
         }
     }
 
@@ -539,8 +540,8 @@ class PlaybackService : MediaSessionService() {
      * Whether Android lists this service in the foreground right now.
      *
      * Since Android 8 the list of running services shows the services of the app itself and
-     * of no other app, which is from the isOwnChild... (kept from the original service
-     * self-check).
+     * of no other app, which is exactly what is needed here: it is the system's own answer
+     * to the question whether the playback is protected from being stopped.
      */
     @Suppress("DEPRECATION")
     private fun isServiceInForeground(): Boolean? {
@@ -743,7 +744,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         // Read before the session is released: the registration tells whether Media3 ever
-        // watched the session, and without it there was never a notification.
+        // watched this session, and without it there was never a notification.
         val sessionRegistered = mediaSession?.let { isSessionAdded(it) } ?: false
         PlaybackDiagnostics.log(
             "service destroyed: foreground=$foregroundDecision " +
