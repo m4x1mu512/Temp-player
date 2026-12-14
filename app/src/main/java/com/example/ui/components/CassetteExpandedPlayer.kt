@@ -528,9 +528,10 @@ private fun CassetteCentreColumn(
         CassetteRibbedStrip(
             Modifier.weight(0.07f).fillMaxWidth(0.88f).align(Alignment.CenterHorizontally)
         )
+        // Reels are plain hubs in dark wells: the wound tape stays hidden
+        // behind the shell plate and is only seen through the window below.
         CassetteReel(
             isPlaying = isPlaying,
-            tapeAmount = 1f - progress,
             modifier = Modifier.weight(0.33f).fillMaxWidth()
         )
         CassetteTape(
@@ -539,7 +540,6 @@ private fun CassetteCentreColumn(
         )
         CassetteReel(
             isPlaying = isPlaying,
-            tapeAmount = progress,
             modifier = Modifier.weight(0.33f).fillMaxWidth()
         )
         CassetteRibbedStrip(
@@ -1061,7 +1061,7 @@ private fun CassetteTape(progress: Float, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun CassetteReel(isPlaying: Boolean, tapeAmount: Float, modifier: Modifier = Modifier) {
+private fun CassetteReel(isPlaying: Boolean, modifier: Modifier = Modifier) {
     if (isPlaying) {
         val transition = rememberInfiniteTransition(label = "cassette_reel")
         val rotation by transition.animateFloat(
@@ -1073,19 +1073,19 @@ private fun CassetteReel(isPlaying: Boolean, tapeAmount: Float, modifier: Modifi
             ),
             label = "cassette_reel_rotation"
         )
-        ReelDrawing(rotation, tapeAmount, modifier)
+        ReelDrawing(rotation, modifier)
     } else {
-        ReelDrawing(0f, tapeAmount, modifier)
+        ReelDrawing(0f, modifier)
     }
 }
 
 @Composable
-private fun ReelDrawing(rotation: Float, tapeAmount: Float, modifier: Modifier = Modifier) {
+private fun ReelDrawing(rotation: Float, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val minDimension = size.minDimension
         val center = Offset(size.width / 2f, size.height / 2f)
         val wellRadius = minDimension * 0.47f
-        val hubRadius = minDimension * 0.34f
+        val hubRadius = minDimension * 0.375f
 
         // Recessed reel well: cast shadow, dark bowl and concentric grooves.
         drawCircle(
@@ -1115,31 +1115,9 @@ private fun ReelDrawing(rotation: Float, tapeAmount: Float, modifier: Modifier =
             style = Stroke(width = 1.dp.toPx())
         )
 
-        // Dark tape wound around the hub: the ring grows as tape migrates to
-        // this reel, with faint winding circles on its surface.
-        val amount = tapeAmount.coerceIn(0f, 1f)
-        val tapeOuterRadius = hubRadius + (wellRadius - hubRadius) * (0.18f + 0.72f * amount)
-        if (amount > 0.03f) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFF4C423A), Color(0xFF2B2420), Color(0xFF171310)),
-                    center = center,
-                    radius = tapeOuterRadius * 1.4f
-                ),
-                radius = tapeOuterRadius,
-                center = center
-            )
-            var ringRadius = hubRadius + 1.dp.toPx()
-            while (ringRadius < tapeOuterRadius - 0.5.dp.toPx()) {
-                drawCircle(
-                    color = Color(0xFFCBBFAE).copy(alpha = 0.07f),
-                    radius = ringRadius,
-                    center = center,
-                    style = Stroke(width = 0.7.dp.toPx())
-                )
-                ringRadius += 1.6.dp.toPx()
-            }
-        }
+        // No tape pack around the hub: on the shell the wound tape is hidden
+        // behind the plate at the reels, so the tape is only ever drawn
+        // inside the centre window (see CassetteTape above).
 
         // Milky translucent hub, glossy light falling from the top-left.
         drawCircle(
