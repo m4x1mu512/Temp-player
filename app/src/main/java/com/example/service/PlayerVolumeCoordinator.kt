@@ -35,6 +35,9 @@ class PlayerVolumeCoordinator {
     fun getReplayGain(player: ExoPlayer): Float =
         gainsByPlayer[player]?.replayGain ?: 1f
 
+    fun getCrossfadeGain(player: ExoPlayer): Float =
+        gainsByPlayer[player]?.crossfade ?: 1f
+
     fun release(player: ExoPlayer) {
         gainsByPlayer.remove(player)
     }
@@ -49,7 +52,7 @@ class PlayerVolumeCoordinator {
         player.volume = calculateOutputVolume(
             gains.replayGain,
             gains.crossfade,
-            gains.transition
+            transition = gains.transition
         )
     }
 
