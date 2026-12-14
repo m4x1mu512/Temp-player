@@ -33,6 +33,7 @@ import com.example.data.model.Track
 import com.example.TrackMoveLogger
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
+import java.util.ArrayDeque
 
 /**
  * Formats the row snapshot for the movement log.
@@ -120,10 +121,15 @@ fun ReorderableTrackList(
     // Keep the locally reordered rows until the parent publishes the same order.
     // Otherwise the old source snapshot can immediately overwrite the drag result.
     var pendingParentOrder by remember { mutableStateOf<List<Track>?>(null) }
+    // The parent snapshot as it was when the last drag ended. The parent has not
+    // caught up with our move while it still publishes exactly this list; anything
+    // else it publishes afterwards is newer and authoritative (see sync effect).
+    var parentOrderAtDragEnd by remember { mutableStateOf<List<Track>?>(null) }
 
     // Reorderable handles can outlive the composition in which their modifier was
     // created. Read queue/playback values and callbacks through updated state so a
     // later drag never operates on the previous queue snapshot.
+    val latestTracks by rememberUpdatedState(tracks)
     val latestCurrentTrack by rememberUpdatedState(currentTrack)
     val latestCurrentTrackIndex by rememberUpdatedState(currentTrackIndex)
     val latestIsPlaying by rememberUpdatedState(isPlaying)
@@ -169,27 +175,39 @@ fun ReorderableTrackList(
         if (!dragInProgress && !reorderableLazyListState.isAnyItemDragging) {
             val pending = pendingParentOrder
             if (pending != null && tracks != pending) {
-                // The callback has been sent, but Compose has not delivered the updated
-                // queue snapshot yet. Do not restore the stale source order in this gap.
-                return@LaunchedEffect
+                // The parent has not published our move yet only while it still equals
+                // the snapshot from drag end. Anything else is a newer authoritative
+                // list (its own move result or an external change such as a rescan):
+                // accept it instead of waiting forever for an exact match.
+                if (tracks == parentOrderAtDragEnd) {
+                    return@LaunchedEffect
+                }
             }
 
             if (pending != null) pendingParentOrder = null
+            parentOrderAtDragEnd = null
 
             // Reconcile rows and occurrence keys together. Retain keys for matching
-            // occurrences so duplicate Track IDs do not collapse into one row.
+            // occurrences so duplicate Track IDs do not collapse into one row. The
+            // match index is a hash map from track value to its unused old indices,
+            // which keeps reconciliation linear instead of scanning the whole old
+            // list for every row.
             val oldTracks = currentList.toList()
             val oldKeys = entryKeys.toList()
-            val used = BooleanArray(oldTracks.size)
             val suppliedEntryIds = entryIds?.takeIf { it.size == tracks.size }
-            val reconciledKeys = suppliedEntryIds ?: tracks.map { track ->
-                val match = oldTracks.indices.firstOrNull { oldIndex ->
-                    !used[oldIndex] && oldTracks[oldIndex] == track
+            val reconciledKeys = suppliedEntryIds ?: run {
+                val unusedIndicesByTrack = HashMap<Track, ArrayDeque<Int>>()
+                oldTracks.forEachIndexed { oldIndex, oldTrack ->
+                    unusedIndicesByTrack.getOrPut(oldTrack) { ArrayDeque() }.addLast(oldIndex)
                 }
-                if (match != null) {
-                    used[match] = true
-                    oldKeys[match]
-                } else nextEntryKey++
+                tracks.map { track ->
+                    val match = unusedIndicesByTrack[track]?.pollFirst()
+                    if (match != null) {
+                        oldKeys[match]
+                    } else {
+                        nextEntryKey++
+                    }
+                }
             }
 
             currentList.clear()
@@ -341,6 +359,7 @@ fun ReorderableTrackList(
                                 // 'from' is the index in the unchanged parent snapshot at
                                 // drag start; 'to' is the final index in the locally reordered
                                 // list. Keep that exact result until the parent queue catches up.
+                                parentOrderAtDragEnd = latestTracks
                                 pendingParentOrder = currentList.toList()
                                 latestOnMoveTrack(from, to)
                             }
