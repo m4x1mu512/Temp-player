@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.animation.LinearInterpolator
 import androidx.media3.common.Metadata
@@ -11,6 +12,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import com.example.data.model.Track
+import kotlin.math.exp
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.pow
@@ -21,11 +23,17 @@ import kotlin.math.pow
  * Key guarantees:
  * - Pure attenuation / scaling on ExoPlayer volume to prevent hardware DSP conflicts.
  * - Auto-locking dynamic analysis: calculates gain once at track start and freezes it,
- *   preventing annoying volume pumping/surges during breakdowns or quiet intros.
+ *   preventing annoying volume pumping/surges during breakdowns or quiet intros. The lock
+ *   is based on elapsed audio time (a fixed analysis window), not on a frame count, so the
+ *   same track gets the same gain whether the visualizer was on screen (frames every
+ *   ~20 ms) or the player was collapsed (frames every ~120 ms).
  * - A seek before the gain has locked abandons the analysis at unity gain. Without this,
  *   scrubbing the progress bar in the first fraction of a second of a track would freeze
  *   a gain computed from an unrelated loud section (the chorus the user jumped to) into
  *   the whole track, leaving it inexplicably quieter.
+ * - RMS measured while the attached player is still fading in during a crossfade is
+ *   ignored: both crossfading players write into the shared visualizer sink, so those
+ *   frames are a mix of two tracks and must not decide the incoming track's gain.
  * - Smooth volume interpolation to eliminate clicks, pops, and sudden jumps.
  * - Does not fight with user-configured Equalizer, Preamp, or Loudness Enhancer.
  */
@@ -40,6 +48,21 @@ class ReplayGainController(
         private const val TARGET_RMS = 0.18f // Reference target ~ -15 dBFS / 89 dB SPL
         private const val MIN_GAIN_DB = -12.0f
         private const val MAX_GAIN_DB = 0.0f // Pure attenuation: never amplify beyond unity to prevent digital clipping!
+
+        /** Amount of (non-silent) audio the dynamic analysis collects before locking. */
+        private const val ANALYSIS_WINDOW_MS = 2_000L
+
+        /** EMA time constant for the RMS smoothing, independent of the frame cadence. */
+        private const val SMOOTHING_TIME_CONSTANT_MS = 300.0
+
+        /** Clamps a single gap between frames (pause, seek, cadence change) in the analysis. */
+        private const val MAX_FRAME_DT_MS = 500L
+
+        /** Assumed gap for the very first frame of an analysis, before any dt is known. */
+        private const val DEFAULT_FRAME_DT_MS = 20L
+
+        /** Crossfade gains at or above this value mean the fade-in has completed. */
+        private const val CROSSFADE_GAIN_COMPLETE = 0.999f
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -52,6 +75,12 @@ class ReplayGainController(
      * lock a frame measured before a seek/track change could lock a stale gain afterwards.
      */
     private val analysisLock = Any()
+
+    /**
+     * Clock for the time-based analysis window. Injectable so unit tests can advance
+     * audio time deterministically instead of depending on the frame cadence.
+     */
+    internal var clockMs: () -> Long = { SystemClock.elapsedRealtime() }
 
     /**
      * Every user seek reaches the player eventually — progress-bar scrubbing, +/-10s
@@ -85,7 +114,8 @@ class ReplayGainController(
     private var isGainLocked: Boolean = false
 
     private var smoothedRms: Float = TARGET_RMS
-    private var bufferCount: Int = 0
+    private var analysisElapsedMs: Long = 0L
+    private var lastFrameAtMs: Long = -1L
     private var currentAppliedGainDb: Float = 0f
     private var currentAppliedGainFactor: Float = 1f
 
@@ -121,7 +151,8 @@ class ReplayGainController(
             staticGainDb = 0f
             dynamicGainDb = 0f
             smoothedRms = TARGET_RMS
-            bufferCount = 0
+            analysisElapsedMs = 0L
+            lastFrameAtMs = -1L
             isGainLocked = false
             currentAppliedGainDb = 0f
             currentAppliedGainFactor = 1f
@@ -149,7 +180,8 @@ class ReplayGainController(
             isGainLocked = true
             dynamicGainDb = 0f
             smoothedRms = TARGET_RMS
-            bufferCount = 0
+            analysisElapsedMs = 0L
+            lastFrameAtMs = -1L
         }
         // Not smooth: this also cancels any gain animator a just-cancelled crossfade
         // may have started through its completion callback during the same seek.
@@ -208,13 +240,38 @@ class ReplayGainController(
             synchronized(analysisLock) {
                 // Once locked or if tagged with metadata, never pump volume while track is playing!
                 if (!isEnabled || hasStaticTag || isGainLocked) return
+
+                val nowMs = clockMs()
+                val dtMs = if (lastFrameAtMs < 0L) {
+                    DEFAULT_FRAME_DT_MS
+                } else {
+                    (nowMs - lastFrameAtMs).coerceIn(1L, MAX_FRAME_DT_MS)
+                }
+                lastFrameAtMs = nowMs
+
+                // While the attached player is still fading in, the shared visualizer
+                // sink holds a mix of the outgoing and incoming tracks. Those frames
+                // describe neither track, so they must not feed this analysis; it
+                // simply resumes on pure incoming audio once the fade completes.
+                val attachedPlayer = exoPlayer
+                if (attachedPlayer != null &&
+                    volumeCoordinator.getCrossfadeGain(attachedPlayer) < CROSSFADE_GAIN_COMPLETE
+                ) {
+                    return
+                }
+
                 if (rms < 0.02f) return // Skip silence or intro
 
-                smoothedRms = smoothedRms * 0.90f + rms * 0.10f
-                bufferCount++
+                // Time-weighted EMA: the same smoothing time constant applies whether
+                // frames arrive every ~20 ms (visualizer on screen) or ~120 ms
+                // (player collapsed), instead of a fixed per-frame factor.
+                val alpha = (1.0 - exp(-dtMs.toDouble() / SMOOTHING_TIME_CONSTANT_MS)).toFloat()
+                smoothedRms += alpha * (rms - smoothedRms)
+                analysisElapsedMs += dtMs
 
-                // Settle within the first ~25-30 frames (0.5s), then permanently lock for this track
-                if (bufferCount >= 25) {
+                // Lock after a fixed amount of audio time, not after a frame count,
+                // so the analysis window is the same in both cadences above.
+                if (analysisElapsedMs >= ANALYSIS_WINDOW_MS) {
                     val ratio = TARGET_RMS / max(0.02f, smoothedRms)
                     val targetDb = (20.0 * log10(ratio.toDouble())).toFloat().coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
                     dynamicGainDb = targetDb
