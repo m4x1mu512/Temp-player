@@ -1,5 +1,11 @@
 package com.example.ui.components
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -25,6 +31,7 @@ import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlaylistAdd
@@ -57,6 +64,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.model.Track
+import java.io.File
 
 @Composable
 fun TrackListItem(
@@ -80,6 +88,12 @@ fun TrackListItem(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val context = LocalContext.current
+
+    // The "open location" item is only offered when a containing folder can
+    // actually be derived for this track (SAF document parent or file path).
+    val canOpenLocation = remember(track.uriString, track.path) {
+        trackFolderIntents(context, track).isNotEmpty()
+    }
 
     // Keep duration separate from the artist so long artist names cannot
     // truncate the track length.
@@ -308,6 +322,17 @@ fun TrackListItem(
                             onAddToPlaylist()
                         }
                     )
+                    if (canOpenLocation) {
+                        DropdownMenuItem(
+                            text = { Text("Открыть расположение") },
+                            leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                openTrackLocation(context, track)
+                            },
+                            modifier = Modifier.testTag("menu_open_location_${track.id}")
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text(if (isFavorite) "Удалить из избранного" else "В избранное") },
                         leadingIcon = {
@@ -343,4 +368,66 @@ fun TrackListItem(
             }
         }
     }
+}
+
+/**
+ * Candidate intents that open the folder containing [track], most reliable
+ * first: the parent SAF document for tracks scanned from a granted tree,
+ * then the parent directory as a plain file path (MediaStore tracks).
+ * Empty when no containing folder can be derived.
+ */
+private fun trackFolderIntents(context: Context, track: Track): List<Intent> {
+    val intents = mutableListOf<Intent>()
+    val uri = track.uri
+
+    if (DocumentsContract.isDocumentUri(context, uri) || DocumentsContract.isTreeDocumentUri(uri)) {
+        val documentId = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull()
+        val authority = uri.authority
+        if (documentId != null && authority != null) {
+            val parentId = documentId.substringBeforeLast('/', missingDelimiterValue = "")
+            if (parentId.isNotEmpty()) {
+                val folderUri = DocumentsContract.buildTreeDocumentUri(authority, parentId)
+                intents += Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(folderUri, DocumentsContract.Document.MIME_TYPE_DIR)
+                    addFlags(
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_ACTIVITY_NEW_TASK
+                    )
+                }
+            }
+        }
+    }
+
+    if (track.path.isNotBlank()) {
+        val parent = File(track.path).parentFile
+        if (parent != null) {
+            intents += Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(Uri.fromFile(parent), "resource/folder")
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_ACTIVITY_NEW_TASK
+                )
+            }
+        }
+    }
+
+    return intents
+}
+
+private fun openTrackLocation(context: Context, track: Track) {
+    for (intent in trackFolderIntents(context, track)) {
+        try {
+            context.startActivity(intent)
+            return
+        } catch (_: ActivityNotFoundException) {
+            // No handler for this candidate; try the next one.
+        } catch (_: SecurityException) {
+            // Handler refused access; try the next candidate.
+        }
+    }
+    Toast.makeText(
+        context,
+        "Не удалось открыть расположение файла",
+        Toast.LENGTH_SHORT
+    ).show()
 }
