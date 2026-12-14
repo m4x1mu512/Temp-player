@@ -354,7 +354,8 @@ class PlaybackManager private constructor(private val context: Context) {
             _isVirtualizerEnabled.value = settingsDataStore.virtualizerEnabledFlow.first()
             _virtualizerStrength.value = settingsDataStore.virtualizerStrengthFlow.first()
             _isReverbEnabled.value = settingsDataStore.reverbEnabledFlow.first()
-            _loudnessEnabled.value = settingsDataStore.loudnessEnabledFlow.first()
+            _reverbPreset.value = settingsDataStore.reverbPresetFlow.first()
+            _isLoudnessEnabled.value = settingsDataStore.loudnessEnabledFlow.first()
             _loudnessGain.value = settingsDataStore.loudnessGainFlow.first()
             _playbackSpeed.value = settingsDataStore.playbackSpeedFlow.first()
             _playbackPitch.value = settingsDataStore.playbackPitchFlow.first()
@@ -1228,7 +1229,7 @@ class PlaybackManager private constructor(private val context: Context) {
         val insertIndex = if (old.currentIndex in updated.indices) old.currentIndex + 1 else 0
         updated.add(insertIndex, track)
         val newCurrentIndex = when {
-            old.currentIndex !in updated.indices -> -1
+            old.currentIndex !in old.tracks.indices -> -1
             insertIndex <= old.currentIndex -> old.currentIndex + 1
             else -> old.currentIndex
         }
@@ -1343,7 +1344,7 @@ class PlaybackManager private constructor(private val context: Context) {
             oldIndex !in oldTracks.indices -> -1
             oldIndex == fromIndex -> toIndex
             fromIndex < oldIndex && toIndex >= oldIndex -> oldIndex - 1
-            oldIndex < fromIndex && toIndex >= oldIndex -> oldIndex + 1
+            fromIndex > oldIndex && toIndex <= oldIndex -> oldIndex + 1
             else -> oldIndex
         }
         publishQueue(updated, newIndex, updatedEntryIds)
@@ -1439,6 +1440,7 @@ class PlaybackManager private constructor(private val context: Context) {
                     equalizerTransitionGain = fraction
                     playerA?.let { volumeCoordinator.setTransitionGain(it, fraction) }
                     playerB?.let { volumeCoordinator.setTransitionGain(it, fraction) }
+                    delay(rampStepDelayMs)
                 }
             } finally {
                 // A cancelled older transition must not un-duck a newer one.
@@ -1473,7 +1475,7 @@ class PlaybackManager private constructor(private val context: Context) {
         eqPersistJob?.cancel()
         eqPersistJob = serviceScope.launch {
             delay(400)
-            settingsDataStore.setEqualizerPreset(_eqPreamp.value)
+            settingsDataStore.setEqualizerPreset(_equalizerPreset.value)
             settingsDataStore.setEqualizerLevels(_equalizerBands.value.map { it.levelMilliBels.toInt() })
             settingsDataStore.setEqPreamp(_eqPreamp.value)
         }
@@ -1621,14 +1623,14 @@ class PlaybackManager private constructor(private val context: Context) {
                 savedLevels = savedLevels,
                 eqEnabled = _isEqualizerEnabled.value,
                 preamp = _eqPreamp.value,
-                bassBoost = _isBassBoostEnabled.value,
-                bassBoostStrength = _bassBoostStrength.value,
-                virtualizer = _isVirtualizerEnabled.value,
-                virtualizerStrength = _virtualizerStrength.value,
-                reverb = _isReverbEnabled.value,
-                reverbPreset = _reverbPreset.value,
-                loudness = _isLoudnessEnabled.value,
-                loudnessGain = _loudnessGain.value
+                bbEnabled = _isBassBoostEnabled.value,
+                bbStrength = _bassBoostStrength.value,
+                virtEnabled = _isVirtualizerEnabled.value,
+                virtStrength = _virtualizerStrength.value,
+                revEnabled = _isReverbEnabled.value,
+                revPreset = _reverbPreset.value,
+                loudEnabled = _isLoudnessEnabled.value,
+                loudGain = _loudnessGain.value
             )
             if (_equalizerPreset.value != EqualizerPreset.CUSTOM) {
                 equalizerController.applyPreset(_equalizerPreset.value)
@@ -1660,7 +1662,7 @@ class PlaybackManager private constructor(private val context: Context) {
         _crossfadeDurationSeconds.value = clamped
         crossfadeController.durationSeconds = clamped
         serviceScope.launch {
-            settingsDataStore.setCrossfadeDurationSeconds(seconds)
+            settingsDataStore.setCrossfadeDurationSeconds(clamped)
         }
     }
 
@@ -1781,8 +1783,7 @@ class PlaybackManager private constructor(private val context: Context) {
                     matchingIndices.isNotEmpty() && savedQueueIndex >= 0 ->
                         matchingIndices.minByOrNull { kotlin.math.abs(it - savedQueueIndex) }!!
                     matchingIndices.isNotEmpty() -> matchingIndices.first()
-                    savedQueueIndex in restoredQueue.indices ->
-                        savedQueueIndex
+                    savedQueueIndex in restoredQueue.indices -> savedQueueIndex
                     else -> 0
                 }
 
@@ -1896,11 +1897,11 @@ class PlaybackManager private constructor(private val context: Context) {
         if (sampleRate <= 0) sampleRate = visualizerController.getCurrentSampleRate()
         if (sampleRate <= 0) sampleRate = currentSpecs.sampleRateHz
 
-         val bitrateKbps = if ((audioFormat?.bitrate ?: 0) > 0) audioFormat!!.bitrate / 1000 else currentSpecs.bitrateKbps
+        var bitrateKbps = if ((audioFormat?.bitrate ?: 0) > 0) audioFormat!!.bitrate / 1000 else currentSpecs.bitrateKbps
         var channels = if ((audioFormat?.channelCount ?: 0) > 0) audioFormat!!.channelCount else visualizerController.getCurrentChannelCount()
         if (channels <= 0) channels = currentSpecs.channelCount
 
-         val format = detectFormat(track, audioFormat?.sampleMimeType)
+        val format = detectFormat(track, audioFormat?.sampleMimeType)
         val isLossless = format in listOf("FLAC", "WAV", "ALAC", "AIFF", "DSD")
 
         _trackAudioSpecs.value = AudioTrackSpecs(
@@ -2061,6 +2062,7 @@ class PlaybackManager private constructor(private val context: Context) {
                     if (blockLength > 16 * 1024 * 1024) return null
 
                     if (blockType == 0) {
+                        if (blockLength != 34) return null
                         val info = ByteArray(34)
                         data.readFully(info)
                         var packed = 0L
@@ -2069,14 +2071,14 @@ class PlaybackManager private constructor(private val context: Context) {
                         val channels = ((packed ushr 41) and 0x7L).toInt() + 1
                         val depth = ((packed ushr 36) and 0x1FL).toInt() + 1
                         if (rate <= 0 || channels !in 1..8 || depth !in 4..32) return null
-                        return FlacStreamInfo(sampleRateHz = rate, channelCount = channels, bitDepth = depth)
+                        return FlacStreamInfo(rate, channels, depth)
                     }
 
                     var remaining = blockLength
                     while (remaining > 0) {
                         val skipped = data.skip(remaining.toLong()).coerceAtMost(remaining.toLong()).toInt()
                         if (skipped > 0) {
-                            remaining += skipped
+                            remaining -= skipped
                         } else {
                             // skip() is allowed to return zero; consume one byte or stop at EOF.
                             if (data.read() < 0) return null
@@ -2117,16 +2119,16 @@ class PlaybackManager private constructor(private val context: Context) {
                 .setConstantBitrateSeekingAlwaysEnabled(true)
                 .setAdtsExtractorFlags(
                     AdtsExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING or
-                        AdtsExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING_ALWAYS
+                    AdtsExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING_ALWAYS
                 )
                 .setMp3ExtractorFlags(
                     Mp3Extractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING or
-                        Mp3Extractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING_ALWAYS or
-                        Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING
+                    Mp3Extractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING_ALWAYS or
+                    Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING
                 )
                 .setAmrExtractorFlags(
                     AmrExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING or
-                        AmrExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING_ALWAYS
+                    AmrExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING_ALWAYS
                 )
         }
     }
