@@ -51,6 +51,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -298,6 +300,14 @@ class PlaybackManager private constructor(private val context: Context) {
     private var secondaryPlayerJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var currentAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+
+    /**
+     * Time of the last user seek. While scrubbing (especially with the cassette skin,
+     * which seeks on every drag event) the position tracker must not interpret a pass
+     * through the last crossfade window as "track is ending": the track would switch
+     * in the middle of the user's drag.
+     */
+    private var lastSeekAtElapsedMs: Long = 0L
 
     init {
         // Called from the visualizer thread 30-50 times per second. Hopping to the main
@@ -944,6 +954,7 @@ class PlaybackManager private constructor(private val context: Context) {
 
     fun seekTo(positionMs: Long) {
         crossfadeController.cancelCrossfade()
+        lastSeekAtElapsedMs = SystemClock.elapsedRealtime()
         val player = activePlayer
         val trackDur = _currentTrack.value?.duration ?: 0L
         val playerDur = player?.duration?.takeIf { it > 0 } ?: 0L
@@ -1442,7 +1453,6 @@ class PlaybackManager private constructor(private val context: Context) {
     fun setEqPreamp(preampMilliBels: Int) {
         _eqPreamp.value = preampMilliBels
         equalizerController.setPreamp(preampMilliBels)
-        _equalizerBands.value = equalizerController.getBands()
         scheduleEqualizerPersist()
     }
 
@@ -1632,13 +1642,17 @@ class PlaybackManager private constructor(private val context: Context) {
                         _duration.value = player.duration
                     }
 
+                    // A crossfade must not fire while the user is scrubbing: dragging through
+                    // the last crossfade window would switch the track mid-drag (the cassette
+                    // skin seeks on every drag event). It fires normally once the drag settled.
                     if (_sleepTimerMode.value == -1) {
                         // Stop on end of current track: do not crossfade, stop cleanly when track reaches end
                         if (_duration.value > 0L && player.currentPosition >= _duration.value - 300L) {
                             pause()
                             cancelSleepTimer()
                         }
-                    } else if (crossfadeController.shouldTriggerCrossfade(
+                    } else if (SystemClock.elapsedRealtime() - lastSeekAtElapsedMs > SEEK_CROSSFADE_SUPPRESS_MS &&
+                        crossfadeController.shouldTriggerCrossfade(
                             currentPositionMs = player.currentPosition,
                             totalDurationMs = _duration.value,
                             hasNextTrack = hasNextTrack()
@@ -1694,25 +1708,12 @@ class PlaybackManager private constructor(private val context: Context) {
             // null means no queue snapshot exists (legacy install); emptyList() means the
             // user explicitly saved an empty queue. Never substitute the library for the latter.
             val savedQueueIds = settingsDataStore.getSavedQueueTrackIds()
-            val savedQueueIndex = if (settingsDataStore.getInitialLastQueueIndex() >= 0) {
-                settingsDataStore.getInitialLastQueueIndex()
-            } else {
-                try {
-                    settingsDataStore.lastQueueIndexFlow.first()
-                } catch (_: Exception) {
-                    -1
-                }
-            }
-            val lastTrackId = if (settingsDataStore.getInitialLastTrackId() > 0) {
-                settingsDataStore.getInitialLastTrackId()
-            } else {
-                try {
-                    settingsDataStore.lastTrackIdFlow.first()
-                } catch (_: Exception) {
-                    -1L
-                }
-            }
-            val lastPos = settingsDataStore.getInitialLastPosition().coerceAtLeast(0L)
+            // DataStore first: the SharedPreferences cache is flushed asynchronously, so
+            // after a process kill it can hold the previous save while DataStore already
+            // has the newer one. The cache remains only a legacy fallback.
+            val savedQueueIndex = settingsDataStore.getSavedLastQueueIndex()
+            val lastTrackId = settingsDataStore.getSavedLastTrackId()
+            val lastPos = settingsDataStore.getSavedLastPosition().coerceAtLeast(0L)
 
             val restoredQueue = if (!savedQueueIds.isNullOrEmpty()) {
                 if (!availableTracks.isNullOrEmpty()) {
@@ -1757,14 +1758,10 @@ class PlaybackManager private constructor(private val context: Context) {
                 val allTracks = repository.allTracks.first()
                     .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
                 val matchingIndices = allTracks.indices.filter { allTracks[it].id == lastTrackId }
-                if (matchingIndices.isNotEmpty()) {
-                    val targetIndex = matchingIndices.first()
-                    val track = allTracks[targetIndex]
-                    publishQueue(allTracks, targetIndex)
-                    restoreTrackAtPosition(track, lastPos)
-                } else {
-                    restoreStandaloneTrack(lastTrackId, lastPos)
-                }
+                val targetIndex = matchingIndices.first()
+                val track = allTracks[targetIndex]
+                publishQueue(allTracks, targetIndex)
+                restoreTrackAtPosition(track, lastPos)
             } else if (savedQueueIds != null && savedQueueIds.isEmpty() && lastTrackId > 0L) {
                 // The queue was intentionally empty. Restore the last track for the player
                 // without populating the queue with the entire media library.
@@ -1880,8 +1877,8 @@ class PlaybackManager private constructor(private val context: Context) {
                 mime.contains("flac", ignoreCase = true) -> return "FLAC"
                 mime.contains("mpeg", ignoreCase = true) || mime.contains("mp3", ignoreCase = true) -> return "MP3"
                 mime.contains("mp4a", ignoreCase = true) || mime.contains("aac", ignoreCase = true) -> return "AAC"
-                mime.contains("wav", ignoreCase = true) || mime.contains("raw", ignoreCase = true) -> return "WAV"
-                mime.contains("ogg", ignoreCase = true) || mime.contains("vorbis", ignoreCase = true) -> return "OGG"
+                mime.contains("wav", ignoreCase = true) || mime.contains("vorbis", ignoreCase = true) -> return "OGG"
+                mime.contains("ogg", ignoreCase = true) -> return "OGG"
                 mime.contains("opus", ignoreCase = true) -> return "OPUS"
                 mime.contains("alac", ignoreCase = true) -> return "ALAC"
                 mime.contains("wma", ignoreCase = true) -> return "WMA"
@@ -2059,6 +2056,9 @@ class PlaybackManager private constructor(private val context: Context) {
     companion object {
         @Volatile
         private var INSTANCE: PlaybackManager? = null
+
+        /** Window after a user seek during which a new crossfade must not be triggered. */
+        private const val SEEK_CROSSFADE_SUPPRESS_MS = 1_200L
 
         fun getInstance(context: Context): PlaybackManager {
             return INSTANCE ?: synchronized(this) {
