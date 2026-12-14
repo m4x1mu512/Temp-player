@@ -123,13 +123,22 @@ class PlaybackService : MediaSessionService() {
                 Log.d(TAG, "Audio focus temporarily lost; resume=$resumeAfterTransientFocusLoss")
                 PlaybackDiagnostics.log("audio focus lost temporarily, resume=$resumeAfterTransientFocusLoss")
             }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                // Another app (navigation prompt, short announcement) is audible over us:
+                // duck instead of pausing, and restore full volume on AUDIOFOCUS_GAIN.
+                playbackManager.setDucked(true)
+                Log.d(TAG, "Audio focus duck requested")
+                PlaybackDiagnostics.log("audio focus duck requested")
+            }
             AudioManager.AUDIOFOCUS_LOSS -> {
                 resumeAfterTransientFocusLoss = false
+                playbackManager.setDucked(false)
                 playbackManager.pauseForAudioFocus()
                 Log.d(TAG, "Audio focus permanently lost")
-                PlaybackDiagnostics.log("audio focus lost permanently")
+                PlaybackDiagnostics.log("audio focus permanently lost")
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
+                playbackManager.setDucked(false)
                 val shouldResume = resumeAfterTransientFocusLoss
                 resumeAfterTransientFocusLoss = false
                 Log.d(TAG, "Audio focus regained; resume=$shouldResume")
@@ -152,8 +161,12 @@ class PlaybackService : MediaSessionService() {
         const val NOTIFICATION_CHANNEL_ID = "temp_playback_channel"
     }
 
-    private fun requestSystemAudioFocus(): Boolean {
-        val am = audioManager ?: return true
+    /**
+     * Returns the raw [AudioManager] result code: GRANTED, DELAYED or FAILED. Callers must
+     * honour it — starting playback on a denied/delayed request plays over another app.
+     */
+    private fun requestSystemAudioFocus(): Int {
+        val am = audioManager ?: return AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val request = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(
@@ -164,14 +177,14 @@ class PlaybackService : MediaSessionService() {
                 )
                 .setOnAudioFocusChangeListener(audioFocusChangeListener)
                 .build().also { audioFocusRequest = it }
-            am.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            am.requestAudioFocus(request)
         } else {
             @Suppress("DEPRECATION")
             am.requestAudioFocus(
                 audioFocusChangeListener,
                 AudioManager.STREAM_MUSIC,
                 AudioManager.AUDIOFOCUS_GAIN
-            ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            )
         }
     }
 
@@ -211,7 +224,8 @@ class PlaybackService : MediaSessionService() {
                 Log.d(TAG, "play")
                 PlaybackDiagnostics.log("command: play")
                 resumeAfterTransientFocusLoss = false
-                requestSystemAudioFocus()
+                // No focus request here: PlaybackManager.play() requests focus itself and
+                // honours a delayed/denied result instead of playing over another app.
                 playbackManager.play()
             }
 
@@ -338,7 +352,22 @@ class PlaybackService : MediaSessionService() {
         }
 
         playbackManager.onRequestAudioFocus = {
-            requestSystemAudioFocus()
+            when (val result = requestSystemAudioFocus()) {
+                AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> true
+                AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> {
+                    // Another app currently holds focus (ducked/short). Don't start yet:
+                    // the GAIN callback resumes playback via resumeAfterTransientFocusLoss.
+                    resumeAfterTransientFocusLoss = true
+                    Log.d(TAG, "Audio focus delayed; playback will resume on gain")
+                    PlaybackDiagnostics.log("audio focus delayed")
+                    false
+                }
+                else -> {
+                    Log.d(TAG, "Audio focus denied: $result")
+                    PlaybackDiagnostics.log("audio focus denied: $result")
+                    false
+                }
+            }
         }
         playbackManager.onUserPlaybackPauseRequested = {
             resumeAfterTransientFocusLoss = false
@@ -502,8 +531,7 @@ class PlaybackService : MediaSessionService() {
             ownControllerConnecting = false
             ownControllerState = "failed: " + t.javaClass.simpleName + ": " + t.message +
                 "\n" + Log.getStackTraceString(t)
-            Log.w(TAG, "Own media controller could not be created", t)
-            PlaybackDiagnostics.log("own controller creation failed: " + ownControllerState)
+            Log.w(TAG, "Own media controller creation failed: " + ownControllerState)
         }
     }
 
@@ -511,8 +539,8 @@ class PlaybackService : MediaSessionService() {
      * Whether Android lists this service in the foreground right now.
      *
      * Since Android 8 the list of running services shows the services of the app itself and
-     * of no other app, which is exactly what is needed here: it is the system's own answer
-     * to the question whether the playback is protected from being stopped.
+     * of no other app, which is from the isOwnChild... (kept from the original service
+     * self-check).
      */
     @Suppress("DEPRECATION")
     private fun isServiceInForeground(): Boolean? {
@@ -715,7 +743,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         // Read before the session is released: the registration tells whether Media3 ever
-        // watched this session, and without it there was never a notification.
+        // watched the session, and without it there was never a notification.
         val sessionRegistered = mediaSession?.let { isSessionAdded(it) } ?: false
         PlaybackDiagnostics.log(
             "service destroyed: foreground=$foregroundDecision " +
