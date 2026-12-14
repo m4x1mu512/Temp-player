@@ -525,14 +525,17 @@ private fun CassetteCentreColumn(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
+        // Layout weights on each side of the window add up to the same 0.40
+        // as before (0.12 strip + 0.28 reel), so the window below keeps its
+        // exact size and position — only the reel centres move closer to it.
         CassetteRibbedStrip(
-            Modifier.weight(0.07f).fillMaxWidth(0.88f).align(Alignment.CenterHorizontally)
+            Modifier.weight(0.12f).fillMaxWidth(0.88f).align(Alignment.CenterHorizontally)
         )
         // Reels are plain hubs in dark wells: the wound tape stays hidden
         // behind the shell plate and is only seen through the window below.
         CassetteReel(
             isPlaying = isPlaying,
-            modifier = Modifier.weight(0.33f).fillMaxWidth()
+            modifier = Modifier.weight(0.28f).fillMaxWidth()
         )
         CassetteTape(
             progress = progress,
@@ -540,10 +543,10 @@ private fun CassetteCentreColumn(
         )
         CassetteReel(
             isPlaying = isPlaying,
-            modifier = Modifier.weight(0.33f).fillMaxWidth()
+            modifier = Modifier.weight(0.28f).fillMaxWidth()
         )
         CassetteRibbedStrip(
-            Modifier.weight(0.07f).fillMaxWidth(0.88f).align(Alignment.CenterHorizontally)
+            Modifier.weight(0.12f).fillMaxWidth(0.88f).align(Alignment.CenterHorizontally)
         )
     }
 }
@@ -1085,7 +1088,7 @@ private fun ReelDrawing(rotation: Float, modifier: Modifier = Modifier) {
         val minDimension = size.minDimension
         val center = Offset(size.width / 2f, size.height / 2f)
         val wellRadius = minDimension * 0.47f
-        val hubRadius = minDimension * 0.375f
+        val hubRadius = minDimension * 0.30f
 
         // Recessed reel well: cast shadow, dark bowl and concentric grooves.
         drawCircle(
