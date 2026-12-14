@@ -1,6 +1,6 @@
 package com.example.ui.components
 
-import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -372,17 +372,21 @@ fun TrackListItem(
 
 /**
  * Candidate intents that open the folder containing [track], most reliable
- * first: the parent SAF document for tracks scanned from a granted tree,
- * then the parent directory as a plain file path (MediaStore tracks).
- * Empty when no containing folder can be derived.
+ * first: the parent SAF document inside the granted tree, the parent as a
+ * tree URI, the same folder addressed through the ExternalStorageProvider
+ * from the plain file path (MediaStore tracks), and finally an explicit
+ * DocumentsUI intent. Empty when no containing folder can be derived.
+ * Plain file:// URIs are never used: starting another app with one throws
+ * FileUriExposedException on API 24+.
  */
 private fun trackFolderIntents(context: Context, track: Track): List<Intent> {
-    val intents = mutableListOf<Intent>()
+    val folderUris = mutableListOf<Uri>()
     val uri = track.uri
 
-    // SAF tracks: a document URI built from a granted tree, or the tree URI
-    // itself. getTreeDocumentId throws for non-tree URIs (e.g. MediaStore
-    // file URIs), which runCatching turns into "no SAF candidate".
+    // SAF: parent folder of the track's document, addressed first as a
+    // document inside the original granted tree, then as a tree URI.
+    // getTreeDocumentId throws for non-tree URIs (e.g. MediaStore file
+    // URIs), which runCatching turns into "no SAF candidate".
     val documentId = when {
         DocumentsContract.isDocumentUri(context, uri) ->
             runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull()
@@ -392,42 +396,103 @@ private fun trackFolderIntents(context: Context, track: Track): List<Intent> {
     if (documentId != null && authority != null) {
         val parentId = documentId.substringBeforeLast('/', missingDelimiterValue = "")
         if (parentId.isNotEmpty()) {
-            val folderUri = DocumentsContract.buildTreeDocumentUri(authority, parentId)
-            intents += Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(folderUri, DocumentsContract.Document.MIME_TYPE_DIR)
-                addFlags(
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                        Intent.FLAG_ACTIVITY_NEW_TASK
-                )
+            val segments = uri.pathSegments
+            if (segments.size >= 2 && segments[0] == "tree") {
+                val treeUri = DocumentsContract.buildTreeDocumentUri(authority, segments[1])
+                runCatching {
+                    DocumentsContract.buildDocumentUriUsingTree(treeUri, parentId)
+                }.getOrNull()?.let { folderUris += it }
             }
+            folderUris += DocumentsContract.buildTreeDocumentUri(authority, parentId)
         }
     }
 
-    if (track.path.isNotBlank()) {
-        val parent = File(track.path).parentFile
-        if (parent != null) {
-            intents += Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(Uri.fromFile(parent), "resource/folder")
-                addFlags(
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                        Intent.FLAG_ACTIVITY_NEW_TASK
-                )
-            }
-        }
+    // ExternalStorageProvider: parent folder derived from the plain path.
+    parentDocumentIdFromPath(track.path)?.let { parentDocId ->
+        val externalAuthority = "com.android.externalstorage.documents"
+        val volumeRootId = parentDocId.substringBefore(':') + ":"
+        val rootTreeUri = DocumentsContract.buildTreeDocumentUri(externalAuthority, volumeRootId)
+        runCatching {
+            DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, parentDocId)
+        }.getOrNull()?.let { folderUris += it }
+        folderUris += DocumentsContract.buildTreeDocumentUri(externalAuthority, parentDocId)
     }
 
+    val uniqueFolderUris = folderUris.distinct()
+    if (uniqueFolderUris.isEmpty()) return emptyList()
+
+    val intents = uniqueFolderUris.map { folderUri ->
+        Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(folderUri, DocumentsContract.Document.MIME_TYPE_DIR)
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_ACTIVITY_NEW_TASK
+            )
+        }
+    }.toMutableList()
+
+    // Deterministic fallback: the system DocumentsUI file browser.
+    intents += Intent(Intent.ACTION_VIEW).apply {
+        setComponent(
+            ComponentName(
+                "com.android.documentsui",
+                "com.android.documentsui.FilesActivity"
+            )
+        )
+        setDataAndType(uniqueFolderUris.first(), DocumentsContract.Document.MIME_TYPE_DIR)
+        addFlags(
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                Intent.FLAG_ACTIVITY_NEW_TASK
+        )
+    }
     return intents
 }
 
+/**
+ * Maps a file path's parent directory to an ExternalStorageProvider
+ * document id ("primary:Music/Album", "primary:", "ABCD-EFGH:Music", ...).
+ * Returns null for paths outside /storage, which cannot be addressed that way.
+ */
+private fun parentDocumentIdFromPath(path: String): String? {
+    if (path.isBlank()) return null
+    val parentPath = File(path).parent?.replace('\\', '/') ?: return null
+    val prefix = "/storage/"
+    if (!parentPath.startsWith(prefix)) return null
+    val rest = parentPath.removePrefix(prefix).trim('/')
+    if (rest.isEmpty()) return null
+    val (volume, relative) = when {
+        rest == "emulated/0" || rest.startsWith("emulated/0/") ->
+            "primary" to rest.removePrefix("emulated/0").trim('/')
+        rest == "self/primary" || rest.startsWith("self/primary/") ->
+            "primary" to rest.removePrefix("self/primary").trim('/')
+        else -> {
+            val slash = rest.indexOf('/')
+            if (slash < 0) rest to ""
+            else rest.substring(0, slash) to rest.substring(slash + 1)
+        }
+    }
+    return if (relative.isEmpty()) "$volume:" else "$volume:$relative"
+}
+
 private fun openTrackLocation(context: Context, track: Track) {
-    for (intent in trackFolderIntents(context, track)) {
+    val candidates = trackFolderIntents(context, track)
+    for (intent in candidates) {
         try {
             context.startActivity(intent)
             return
-        } catch (_: ActivityNotFoundException) {
-            // No handler for this candidate; try the next one.
-        } catch (_: SecurityException) {
-            // Handler refused access; try the next candidate.
+        } catch (_: Exception) {
+            // No handler, access refused, malformed URI — try the next candidate.
+        }
+    }
+    // Last resort: let the user pick an app that can open the folder.
+    candidates.firstOrNull()?.let { first ->
+        try {
+            context.startActivity(
+                Intent.createChooser(Intent(first), "Открыть папку трека")
+            )
+            return
+        } catch (_: Exception) {
+            // Fall through to the toast below.
         }
     }
     Toast.makeText(
