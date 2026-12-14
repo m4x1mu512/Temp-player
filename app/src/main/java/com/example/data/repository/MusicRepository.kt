@@ -112,7 +112,8 @@ class MusicRepository(
     }
 
     fun getTracksByIdsDirect(ids: List<Long>): List<Track> {
-        val entities = trackDao.getTracksByIdsDirect(ids)
+        if (ids.isEmpty()) return emptyList()
+        val entities = ids.chunked(SQL_VARIABLE_LIMIT).flatMap { trackDao.getTracksByIdsDirect(it) }
         val favoriteIds = try {
             favoriteDao.getAllFavoriteIdsSync().toSet()
         } catch (_: Exception) {
@@ -759,10 +760,9 @@ class MusicRepository(
         // 1. Check if already present in Room database by URI
         val existingEntity = trackDao.getTrackByUri(uriStr)
         if (existingEntity != null) {
-            val favCount = database.openHelper.readableDatabase.compileStatement(
-                "SELECT COUNT(*) FROM favorites WHERE trackId = ${existingEntity.id}"
-            ).simpleQueryForLong()
-            return@withContext existingEntity.toTrack(isFavorite = favCount > 0)
+            return@withContext existingEntity.toTrack(
+                isFavorite = favoriteDao.isFavoriteDirect(existingEntity.id)
+            )
         }
 
         // 2. If it's a MediaStore content uri, check by parsed ID
@@ -777,10 +777,9 @@ class MusicRepository(
         if (mediaStoreId != null) {
             val trackById = trackDao.getTrackById(mediaStoreId)
             if (trackById != null) {
-                val favCount = database.openHelper.readableDatabase.compileStatement(
-                    "SELECT COUNT(*) FROM favorites WHERE trackId = ${trackById.id}"
-                ).simpleQueryForLong()
-                return@withContext trackById.toTrack(isFavorite = favCount > 0)
+                return@withContext trackById.toTrack(
+                    isFavorite = favoriteDao.isFavoriteDirect(trackById.id)
+                )
             }
         }
 
