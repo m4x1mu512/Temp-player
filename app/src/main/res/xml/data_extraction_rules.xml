@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="UTF-8"?>
 <data-extraction-rules>
     <cloud-backup>
         <!--
@@ -6,8 +6,14 @@
             same device restores the library). Diagnostic logs and the synchronous
             SharedPreferences cache are device-local: the cache is rebuilt from
             DataStore after a restore, and stale copies of it must not win over the
-            restored DataStore values.
+            restored DataStore values. Logs live in filesDir/logs/ since the
+            FileProvider narrowing; the root-level entries cover not-yet-migrated
+            files from older installs.
         -->
+        <exclude domain="file" path="logs/crash.log" />
+        <exclude domain="file" path="logs/playback_diag.txt" />
+        <exclude domain="file" path="logs/app_logs.txt" />
+        <exclude domain="file" path="logs/track_movement_logs.txt" />
         <exclude domain="file" path="crash.log" />
         <exclude domain="file" path="playback_diag.txt" />
         <exclude domain="file" path="app_logs.txt" />
@@ -15,6 +21,10 @@
         <exclude domain="sharedpref" path="app_theme_cache.xml" />
     </cloud-backup>
     <device-transfer>
+        <exclude domain="file" path="logs/crash.log" />
+        <exclude domain="file" path="logs/playback_diag.txt" />
+        <exclude domain="file" path="logs/app_logs.txt" />
+        <exclude domain="file" path="logs/track_movement_logs.txt" />
         <exclude domain="file" path="crash.log" />
         <exclude domain="file" path="playback_diag.txt" />
         <exclude domain="file" path="app_logs.txt" />
