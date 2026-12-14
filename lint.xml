@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- Media3's UnstableApi is used deliberately throughout the playback layer
+         (ForwardingPlayer in PlaybackService, visualizer controller, metadata
+         readers). Opt in project-wide here instead of annotating every call
+         site. This silences UnsafeOptInUsageError; Kotlin-level opt-in stays
+         as-is in the sources. -->
+    <issue id="UnsafeOptInUsageError">
+        <option name="opt-in" value="androidx.media3.common.util.UnstableApi" />
+    </issue>
+</lint>
