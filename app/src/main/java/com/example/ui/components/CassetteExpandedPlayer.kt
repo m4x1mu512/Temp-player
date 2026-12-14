@@ -44,7 +44,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -144,6 +147,13 @@ private fun CassetteMainDeck(
     onCollapse: () -> Unit,
     modifier: Modifier
 ) {
+    // Scrub like the classic skin: dragging only moves the thumb (and the time
+    // label), the actual seek happens once on release. Seeking on every drag event
+    // flushed the player pipeline dozens of times per drag and could trigger a
+    // crossfade while the user was still holding the thumb near the end.
+    var isScrubbing by remember(track.id) { mutableStateOf(false) }
+    var scrubPositionMs by remember(track.id) { mutableFloatStateOf(0f) }
+
     BoxWithConstraints(
         modifier = modifier.padding(horizontal = 12.dp, vertical = 10.dp)
     ) {
@@ -211,7 +221,12 @@ private fun CassetteMainDeck(
                 verticalArrangement = Arrangement.SpaceEvenly
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("$timeText / $totalText", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
+                    val displayedTimeText = if (isScrubbing) {
+                        cassetteTime(scrubPositionMs.toLong())
+                    } else {
+                        timeText
+                    }
+                    Text("$displayedTimeText / $totalText", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
                     Text(
                         "TAPE COUNTER",
                         color = CassetteWhite,
@@ -222,8 +237,19 @@ private fun CassetteMainDeck(
                     )
                 }
                 Slider(
-                    value = if (duration > 0) position.toFloat().coerceIn(0f, duration.toFloat()) else 0f,
-                    onValueChange = { onSeek(it.toLong()) },
+                    value = when {
+                        isScrubbing -> scrubPositionMs.coerceIn(0f, duration.coerceAtLeast(1L).toFloat())
+                        duration > 0 -> position.toFloat().coerceIn(0f, duration.toFloat())
+                        else -> 0f
+                    },
+                    onValueChange = { value ->
+                        isScrubbing = true
+                        scrubPositionMs = value
+                    },
+                    onValueChangeFinished = {
+                        onSeek(scrubPositionMs.toLong())
+                        isScrubbing = false
+                    },
                     valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp).height(30.dp),
                     colors = SliderDefaults.colors(
