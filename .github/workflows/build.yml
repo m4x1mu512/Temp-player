@@ -47,6 +47,19 @@ jobs:
       - name: Run Kotlin unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
 
+      - name: Run Android lint
+        run: ./gradlew --no-daemon lintDebug
+
+      - name: Upload lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lint-report
+          if-no-files-found: ignore
+          path: |
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.xml
+
       # Generate a disposable CI-only signing key. It is never used for Play
       # uploads and is not retained as a repository secret or artifact.
       - name: Create temporary CI release signing key
