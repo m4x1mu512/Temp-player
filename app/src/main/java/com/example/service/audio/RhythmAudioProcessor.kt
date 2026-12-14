@@ -82,7 +82,12 @@ abstract class RhythmAudioProcessor : AudioProcessor {
     open fun isBypassed(): Boolean = !isEnabled()
 
     override fun configure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
+        // PCM float is accepted and converted transparently in queueInput: the sink may
+        // negotiate float output on some devices/files, and throwing UnhandledAudioFormat
+        // for it would break playback entirely instead of just skipping the effect.
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT &&
+            inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT
+        ) {
             this.inputAudioFormat = AudioProcessor.AudioFormat.NOT_SET
             this.outputAudioFormat = AudioProcessor.AudioFormat.NOT_SET
             throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
@@ -99,7 +104,7 @@ abstract class RhythmAudioProcessor : AudioProcessor {
 
     override fun isActive(): Boolean {
         return inputAudioFormat != AudioProcessor.AudioFormat.NOT_SET &&
-                encoding == C.ENCODING_PCM_16BIT
+                (encoding == C.ENCODING_PCM_16BIT || encoding == C.ENCODING_PCM_FLOAT)
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -126,18 +131,40 @@ abstract class RhythmAudioProcessor : AudioProcessor {
         buffer.flip()
         outputBuffer = buffer
 
-        val sampleCount = size / 2
-        val samples = acquireShortArray(sampleCount)
-        try {
-            val shortBuffer = buffer.asShortBuffer()
-            shortBuffer.get(samples, 0, sampleCount)
+        if (encoding == C.ENCODING_PCM_FLOAT) {
+            val sampleCount = size / 4
+            val samples = acquireShortArray(sampleCount)
+            try {
+                val floatBuffer = buffer.asFloatBuffer()
+                for (index in 0 until sampleCount) {
+                    samples[index] = (floatBuffer.get(index) * 32767f)
+                        .toInt()
+                        .coerceIn(-32768, 32767)
+                        .toShort()
+                }
 
-            processSamples(samples, sampleCount)
+                processSamples(samples, sampleCount)
 
-            shortBuffer.position(0)
-            shortBuffer.put(samples, 0, sampleCount)
-        } finally {
-            releaseShortArray(samples)
+                for (index in 0 until sampleCount) {
+                    floatBuffer.put(index, samples[index] / 32768f)
+                }
+            } finally {
+                releaseShortArray(samples)
+            }
+        } else {
+            val sampleCount = size / 2
+            val samples = acquireShortArray(sampleCount)
+            try {
+                val shortBuffer = buffer.asShortBuffer()
+                shortBuffer.get(samples, 0, sampleCount)
+
+                processSamples(samples, sampleCount)
+
+                shortBuffer.position(0)
+                shortBuffer.put(samples, 0, sampleCount)
+            } finally {
+                releaseShortArray(samples)
+            }
         }
 
         buffer.position(0)
