@@ -1,19 +1,24 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
--->
+<?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
+        <!--
+            The database and settings are backed up on purpose (a reinstall on the
+            same device restores the library). Diagnostic logs and the synchronous
+            SharedPreferences cache are device-local: the cache is rebuilt from
+            DataStore after a restore, and stale copies of it must not win over the
+            restored DataStore values.
         -->
+        <exclude domain="file" path="crash.log" />
+        <exclude domain="file" path="playback_diag.txt" />
+        <exclude domain="file" path="app_logs.txt" />
+        <exclude domain="file" path="track_movement_logs.txt" />
+        <exclude domain="sharedpref" path="app_theme_cache.xml" />
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="file" path="crash.log" />
+        <exclude domain="file" path="playback_diag.txt" />
+        <exclude domain="file" path="app_logs.txt" />
+        <exclude domain="file" path="track_movement_logs.txt" />
+        <exclude domain="sharedpref" path="app_theme_cache.xml" />
     </device-transfer>
-    -->
 </data-extraction-rules>
