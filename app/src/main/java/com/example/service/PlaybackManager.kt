@@ -1491,7 +1491,6 @@ class PlaybackManager private constructor(private val context: Context) {
     fun setEqPreamp(preampMilliBels: Int) {
         _eqPreamp.value = preampMilliBels
         equalizerController.setPreamp(preampMilliBels)
-        _equalizerBands.value = equalizerController.getBands()
         scheduleEqualizerPersist()
     }
 
@@ -1617,7 +1616,14 @@ class PlaybackManager private constructor(private val context: Context) {
     private fun applyAudioEffectsToSession(sessionId: Int) {
         if (sessionId <= 0) return
         serviceScope.launch {
-            val savedLevels = settingsDataStore.eqLevelsFlow.first()
+            // Prefer the in-memory bands over the DataStore snapshot: slider changes
+            // update _equalizerBands immediately but persist after a 400 ms debounce,
+            // so on a fast track change the stored levels can be one edit behind and
+            // re-applying them here would silently undo the user's adjustment. The
+            // in-memory bands are empty only before the initial restore completes.
+            val savedLevels = _equalizerBands.value.takeIf { it.isNotEmpty() }
+                ?.map { it.levelMilliBels.toInt() }
+                ?: settingsDataStore.eqLevelsFlow.first()
             equalizerController.attachToAudioSession(
                 audioSessionId = sessionId,
                 savedLevels = savedLevels,
@@ -1771,19 +1777,38 @@ class PlaybackManager private constructor(private val context: Context) {
                 // Prefer the saved index only when it points at the saved current track.
                 // For duplicate IDs, this preserves the exact occurrence. If the index is stale,
                 // choose the matching occurrence nearest to it rather than the first duplicate.
+                //
+                // The saved index is in *saved queue* coordinates, but restoredQueue is the
+                // saved queue with missing tracks filtered out (still in saved order). Map
+                // each restored entry back to its original position before comparing, or a
+                // scan that pruned earlier entries shifts the index onto a different track.
                 val matchingIndices = if (lastTrackId > 0L) {
                     restoredQueue.indices.filter { restoredQueue[it].id == lastTrackId }
                 } else {
                     emptyList()
                 }
+                val originalIndexByRestoredIndex = mutableListOf<Int>()
+                run {
+                    var restoredCursor = 0
+                    for ((originalIndex, savedId) in savedQueueIds.withIndex()) {
+                        if (restoredCursor < restoredQueue.size &&
+                            restoredQueue[restoredCursor].id == savedId
+                        ) {
+                            originalIndexByRestoredIndex.add(originalIndex)
+                            restoredCursor++
+                        }
+                    }
+                }
                 val targetIndex = when {
-                    savedQueueIndex in restoredQueue.indices &&
-                        (lastTrackId <= 0L || restoredQueue[savedQueueIndex].id == lastTrackId) ->
-                        savedQueueIndex
                     matchingIndices.isNotEmpty() && savedQueueIndex >= 0 ->
-                        matchingIndices.minByOrNull { kotlin.math.abs(it - savedQueueIndex) }!!
+                        matchingIndices.minByOrNull {
+                            kotlin.math.abs((originalIndexByRestoredIndex.getOrNull(it) ?: it) - savedQueueIndex)
+                        }!!
                     matchingIndices.isNotEmpty() -> matchingIndices.first()
-                    savedQueueIndex in restoredQueue.indices -> savedQueueIndex
+                    savedQueueIndex >= 0 -> {
+                        val shifted = originalIndexByRestoredIndex.indexOfFirst { it >= savedQueueIndex }
+                        if (shifted >= 0) shifted else restoredQueue.lastIndex
+                    }
                     else -> 0
                 }
 
@@ -2128,7 +2153,7 @@ class PlaybackManager private constructor(private val context: Context) {
                 )
                 .setAmrExtractorFlags(
                     AmrExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING or
-                    AmrExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING_ALWAYS
+                    AdtsExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING_ALWAYS
                 )
         }
     }
