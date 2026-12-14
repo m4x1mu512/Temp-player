@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.UUID
 
 /**
  * Android 8-11 ship SQLite builds where SQLITE_MAX_VARIABLE_NUMBER is 999: any `IN (:ids)`
@@ -32,6 +33,25 @@ import java.io.File
  * hit that limit, so every id list is chunked well below it.
  */
 private const val SQL_VARIABLE_LIMIT = 900
+
+/**
+ * Stable id for files that have no MediaStore id (SAF-only and externally shared files).
+ * A 32-bit String.hashCode collides on large libraries; a UUID-name hash (MD5) masked to
+ * 61 bits with bit 60 always set cannot collide with real MediaStore ids (small ints) and
+ * is deterministic across processes and app versions. Existing rows are always looked up
+ * by uri/path first, so ids already stored under the old hash scheme are preserved.
+ */
+private fun stableExternalId(key: String): Long {
+    val uuid = UUID.nameUUIDFromBytes(key.toByteArray(Charsets.UTF_8))
+    return (uuid.mostSignificantBits and 0x1FFFFFFFFFFFFFFFL) or (1L shl 60)
+}
+
+/**
+ * Extensions the scanner accepts by name but the player can never decode (no APE/WavPack
+ * extractor or codec in Media3/Android). Listing them only produces tracks that error on
+ * play, so they are filtered out during scanning instead.
+ */
+private val UNSUPPORTED_AUDIO_EXTENSIONS = listOf(".ape", ".wv")
 
 /**
  * MediaMetadataRetriever implements AutoCloseable only on API 29+.
@@ -156,7 +176,7 @@ class MusicRepository(
 
         // Keep both SAF-relative locations and legacy filesystem paths. On Android 10+
         // MediaStore's RELATIVE_PATH + VOLUME_NAME is more reliable than DATA, whose path
-        // representation can differ between storage providers and Android versions.
+        // representation can differ between storage providers and Android women's versions.
         val selectedFolderRelativePaths = folderUris.mapNotNull { rawUri ->
             try {
                 val documentId = DocumentsContract.getTreeDocumentId(Uri.parse(rawUri))
@@ -228,6 +248,19 @@ class MusicRepository(
             emptyMap()
         }
 
+        // O(1) lookups instead of a linear scan over every existing row per scanned file
+        // (which made rescanning a large library quadratic). First row wins per key.
+        val existingByUriMap = LinkedHashMap<String, TrackEntity>()
+        val existingByPath = LinkedHashMap<String, TrackEntity>()
+        for (entity in existingTracksMap.values) {
+            if (entity.uriString.isNotBlank() && entity.uriString !in existingByUriMap) {
+                existingByUriMap[entity.uriString] = entity
+            }
+            if (entity.path.isNotBlank() && entity.path !in existingByPath) {
+                existingByPath[entity.path] = entity
+            }
+        }
+
         try {
             val queryCursor = context.contentResolver.query(
                 collection,
@@ -282,6 +315,15 @@ class MusicRepository(
                     }
                     if (!belongsToSelectedFolder) continue
 
+                    val lowerPath = path.lowercase()
+                    val lowerDisplayName = displayName?.lowercase().orEmpty()
+                    if (UNSUPPORTED_AUDIO_EXTENSIONS.any {
+                            lowerPath.endsWith(it) || lowerDisplayName.endsWith(it)
+                        }
+                    ) {
+                        continue
+                    }
+
                     // Fallback to file display name if title is missing
                     val title = when {
                         !rawTitle.isNullOrBlank() && rawTitle != "<unknown>" -> rawTitle
@@ -334,9 +376,7 @@ class MusicRepository(
 
                     // Reuse a SAF-discovered row ID when MediaStore later indexes the
                     // same physical file; this preserves playlist and favourite references.
-                    val existingRow = existingTracksMap[id] ?: existingTracksMap.values.firstOrNull {
-                        path.isNotBlank() && it.path == path
-                    }
+                    val existingRow = existingTracksMap[id] ?: existingByPath[path]
                     // Reading tags with MediaMetadataRetriever costs 10-50 ms per file, and
                     // the condition below used to be true for every single track on every
                     // scan (genre is always empty here), so rescanning a few thousand files
@@ -440,6 +480,15 @@ class MusicRepository(
             throw IllegalStateException("Ошибка чтения аудиофайлов из медиатеки Android", e)
         }
 
+        // Index of what the MediaStore phase already found, so the SAF walk below is
+        // O(1) per file instead of scanning the accumulated list every time.
+        val scannedUriStrings = HashSet<String>()
+        val scannedPaths = HashSet<String>()
+        for (track in scannedTracks) {
+            scannedUriStrings.add(track.uriString)
+            if (track.path.isNotBlank()) scannedPaths.add(track.path)
+        }
+
         // SAF fallback: MediaStore can lag behind newly downloaded files (especially on
         // Android 10+ and with download providers). Walk each user-granted tree directly,
         // so an MP3 is discoverable even before Android indexes it.
@@ -505,6 +554,7 @@ class MusicRepository(
                             // newly downloaded FLAC files discoverable even before MediaStore
                             // has indexed them.
                             val lowerName = displayName.lowercase()
+                            if (UNSUPPORTED_AUDIO_EXTENSIONS.any(lowerName::endsWith)) continue
                             val isAudioFile = mimeType.startsWith("audio/", ignoreCase = true) ||
                                 listOf(
                                     ".mp3", ".flac", ".m4a", ".aac", ".ogg",
@@ -527,23 +577,14 @@ class MusicRepository(
                             }.trimEnd('/')
 
                             // If MediaStore already supplied this same file, do not add it twice.
-                            if (scannedTracks.any {
-                                    it.uriString == uriString ||
-                                        (absolutePath.isNotBlank() && it.path == absolutePath)
-                                }
-                            ) continue
+                            if (uriString in scannedUriStrings ||
+                                (absolutePath.isNotBlank() && absolutePath in scannedPaths)
+                            ) {
+                                continue
+                            }
 
-                            val existingByUri = existingTracksMap.values.firstOrNull {
-                                it.uriString == uriString
-                            }
-                            val existingByPath = existingTracksMap.values.firstOrNull {
-                                absolutePath.isNotBlank() && it.path == absolutePath
-                            }
-                            val existing = existingByUri ?: existingByPath
-                            val id = existing?.id ?: (
-                                (uriString.hashCode().toLong() and 0x3FFFFFFFFFFFFFFFL) or
-                                    (1L shl 60)
-                                )
+                            val existing = existingByUriMap[uriString] ?: existingByPath[absolutePath]
+                            val id = existing?.id ?: stableExternalId(uriString)
 
                             var title = displayName.substringBeforeLast('.')
                             var artist = "Неизвестный исполнитель"
@@ -638,6 +679,8 @@ class MusicRepository(
                                     )
                                 }
                             )
+                            scannedUriStrings.add(uriString)
+                            if (absolutePath.isNotBlank()) scannedPaths.add(absolutePath)
                         }
                     }
                 }
@@ -856,7 +899,7 @@ class MusicRepository(
             album = "Файловый менеджер"
         }
 
-        val generatedId = mediaStoreId ?: ((uriStr.hashCode().toLong() and 0x3FFFFFFFFFFFFFFFL) or (1L shl 60))
+        val generatedId = mediaStoreId ?: stableExternalId(uriStr)
 
         val newEntity = TrackEntity(
             id = generatedId,
