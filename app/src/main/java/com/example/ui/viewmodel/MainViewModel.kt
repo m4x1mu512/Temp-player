@@ -98,10 +98,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val selectedTab: StateFlow<Int> = _selectedTab.asStateFlow()
 
     fun selectTab(tabIndex: Int) {
-        _selectedTab.value = indexGuard(tabIndex)
+        _selectedTab.value = tabIndex
     }
-
-    private fun indexGuard(index: Int): Int = index
 
     val musicFolders: StateFlow<List<String>> = settingsDataStore.musicFoldersFlow.stateIn(
         scope = viewModelScope,
