@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.app.Activity
+import android.content.pm.ActivityInfo
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.animation.core.LinearEasing
@@ -43,10 +45,13 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +69,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -73,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.local.SettingsDataStore
 import com.example.data.model.Track
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.random.Random
@@ -99,6 +106,32 @@ internal fun CassetteExpandedPlayer(
     onSeekForward: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // The cassette deck is drawn for portrait only: lock the orientation
+    // while it is on screen (even when the auto-rotate setting is on) and
+    // hand rotation back to the setting when it leaves the composition.
+    // Liquid Glass and the classic skin keep following the setting because
+    // this composable only exists for the cassette skin while expanded.
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val settingsDataStore = remember(context.applicationContext) {
+        SettingsDataStore(context.applicationContext)
+    }
+    val autoRotate by settingsDataStore.autoRotateFlow.collectAsStateWithLifecycle(initialValue = true)
+    val currentAutoRotate by rememberUpdatedState(autoRotate)
+    LaunchedEffect(autoRotate) {
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    }
+    DisposableEffect(activity) {
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        onDispose {
+            activity?.requestedOrientation = if (currentAutoRotate) {
+                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+        }
+    }
+
     val position by positionFlow.collectAsStateWithLifecycle(initialValue = 0L)
     val total = duration.coerceAtLeast(0L)
     val current = position.coerceIn(0L, total.coerceAtLeast(1L))
@@ -761,7 +794,7 @@ private fun CassetteHeadPanel(modifier: Modifier = Modifier) {
                     color = Color.Black.copy(alpha = 0.16f),
                     start = Offset(ribX + 0.8.dp.toPx(), 0f),
                     end = Offset(ribX + 0.8.dp.toPx(), h),
-                    strokeWidth = 0.7.dp.toPx()
+                    strokeWidth = 0.6.dp.toPx()
                 )
                 ribX += ribStep
             }
@@ -1017,9 +1050,14 @@ private fun CassetteTape(progress: Float, modifier: Modifier = Modifier) {
             path = exposedTape,
             brush = Brush.verticalGradient(
                 colors = listOf(Color(0xFF7E8B8C), Color(0xFFC3CCCA), Color(0xFF8A9595)),
-                startY = exposedTopY,
-                endY = exposedBottomY
+                startY = top,
+                endY = bottom
             )
+        )
+        drawPath(
+            path = exposedTape,
+            color = Color(0xFF18252B).copy(alpha = 0.45f),
+            style = Stroke(width = 1.dp.toPx())
         )
         drawPath(
             path = exposedTape,
@@ -1268,7 +1306,7 @@ private fun DrawScope.drawCassetteScrewAt(center: Offset, radius: Float, rotatio
         startAngle = -150f,
         sweepAngle = 80f,
         useCenter = false,
-        topLeft = Offset(center.x - radius * 0.78f, center.y - radius * 0.78f),
+        topLeft = Offset(center.x - radius * 0.35f, center.y - radius * 0.35f),
         size = Size(radius * 1.56f, radius * 1.56f),
         style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
     )
@@ -1301,8 +1339,8 @@ private fun DrawScope.drawCassetteScrewAt(center: Offset, radius: Float, rotatio
         )
         drawLine(
             color = Color.White.copy(alpha = 0.18f),
-            start = Offset(center.x + crossWidth * 0.75f, center.y - crossRadius),
-            end = Offset(center.x + crossWidth * 0.75f, center.y + crossRadius),
+            start = Offset(center.x + crossWidth * 0.75f, center.y + crossWidth * 0.75f),
+            end = Offset(center.x + crossWidth * 0.75f, center.y + crossWidth * 0.75f),
             strokeWidth = crossWidth * 0.35f,
             cap = StrokeCap.Round
         )
@@ -1381,9 +1419,9 @@ private fun DrawScope.drawCassetteShellTexture() {
         val scratchAlpha = 0.03f + rnd.nextFloat() * 0.05f
         drawLine(
             color = if (rnd.nextBoolean()) {
-                Color.White.copy(alpha = scratchAlpha)
+                Color(0xFF8A8171).copy(alpha = scratchAlpha)
             } else {
-                Color.Black.copy(alpha = scratchAlpha)
+                Color(0xFF5B5648).copy(alpha = scratchAlpha)
             },
             start = Offset(startX, startY),
             end = Offset(startX + length * 0.18f, startY + length),
@@ -1399,7 +1437,7 @@ private fun DrawScope.drawCassetteShellTexture() {
                 Color.Black.copy(alpha = dustAlpha)
             },
             radius = 0.4.dp.toPx() + rnd.nextFloat() * 0.8.dp.toPx(),
-            center = Offset(rnd.nextFloat() * size.width, rnd.nextFloat() * size.height)
+            center = Offset(rnd.nextFloat() * w, rnd.nextFloat() * h)
         )
     }
 }
