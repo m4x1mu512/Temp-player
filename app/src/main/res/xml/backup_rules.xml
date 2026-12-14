@@ -1,13 +1,12 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
-   See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older than API 31
-   See https://developer.android.com/about/versions/12/backup-restore
--->
+<?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
     <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+        The database and settings are backed up on purpose (a reinstall on the same
+        device restores the library). Diagnostic logs are device-local: they contain
+        track titles, are regenerated during use, and must not leave the device.
+    -->
+    <exclude domain="file" path="crash.log" />
+    <exclude domain="file" path="playback_diag.txt" />
+    <exclude domain="file" path="app_logs.txt" />
+    <exclude domain="file" path="track_movement_logs.txt" />
 </full-backup-content>
