@@ -1,11 +1,5 @@
 package com.example.ui.components
 
-import android.content.ComponentName
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.provider.DocumentsContract
-import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -31,7 +25,6 @@ import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlaylistAdd
@@ -64,7 +57,6 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.model.Track
-import java.io.File
 
 @Composable
 fun TrackListItem(
@@ -88,12 +80,6 @@ fun TrackListItem(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val context = LocalContext.current
-
-    // The "open location" item is only offered when a containing folder can
-    // actually be derived for this track (SAF document parent or file path).
-    val canOpenLocation = remember(track.uriString, track.path) {
-        trackFolderIntents(context, track).isNotEmpty()
-    }
 
     // Keep duration separate from the artist so long artist names cannot
     // truncate the track length.
@@ -322,17 +308,6 @@ fun TrackListItem(
                             onAddToPlaylist()
                         }
                     )
-                    if (canOpenLocation) {
-                        DropdownMenuItem(
-                            text = { Text("Открыть расположение") },
-                            leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
-                            onClick = {
-                                menuExpanded = false
-                                openTrackLocation(context, track)
-                            },
-                            modifier = Modifier.testTag("menu_open_location_${track.id}")
-                        )
-                    }
                     DropdownMenuItem(
                         text = { Text(if (isFavorite) "Удалить из избранного" else "В избранное") },
                         leadingIcon = {
@@ -368,136 +343,4 @@ fun TrackListItem(
             }
         }
     }
-}
-
-/**
- * Candidate intents that open the folder containing [track], most reliable
- * first: the parent SAF document inside the granted tree, the parent as a
- * tree URI, the same folder addressed through the ExternalStorageProvider
- * from the plain file path (MediaStore tracks), and finally an explicit
- * DocumentsUI intent. Empty when no containing folder can be derived.
- * Plain file:// URIs are never used: starting another app with one throws
- * FileUriExposedException on API 24+.
- */
-private fun trackFolderIntents(context: Context, track: Track): List<Intent> {
-    val folderUris = mutableListOf<Uri>()
-    val uri = track.uri
-
-    // SAF: parent folder of the track's document, addressed first as a
-    // document inside the original granted tree, then as a tree URI.
-    // getTreeDocumentId throws for non-tree URIs (e.g. MediaStore file
-    // URIs), which runCatching turns into "no SAF candidate".
-    val documentId = when {
-        DocumentsContract.isDocumentUri(context, uri) ->
-            runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull()
-        else -> runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
-    }
-    val authority = uri.authority
-    if (documentId != null && authority != null) {
-        val parentId = documentId.substringBeforeLast('/', missingDelimiterValue = "")
-        if (parentId.isNotEmpty()) {
-            val segments = uri.pathSegments
-            if (segments.size >= 2 && segments[0] == "tree") {
-                val treeUri = DocumentsContract.buildTreeDocumentUri(authority, segments[1])
-                runCatching {
-                    DocumentsContract.buildDocumentUriUsingTree(treeUri, parentId)
-                }.getOrNull()?.let { folderUris += it }
-            }
-            folderUris += DocumentsContract.buildTreeDocumentUri(authority, parentId)
-        }
-    }
-
-    // ExternalStorageProvider: parent folder derived from the plain path.
-    parentDocumentIdFromPath(track.path)?.let { parentDocId ->
-        val externalAuthority = "com.android.externalstorage.documents"
-        val volumeRootId = parentDocId.substringBefore(':') + ":"
-        val rootTreeUri = DocumentsContract.buildTreeDocumentUri(externalAuthority, volumeRootId)
-        runCatching {
-            DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, parentDocId)
-        }.getOrNull()?.let { folderUris += it }
-        folderUris += DocumentsContract.buildTreeDocumentUri(externalAuthority, parentDocId)
-    }
-
-    val uniqueFolderUris = folderUris.distinct()
-    if (uniqueFolderUris.isEmpty()) return emptyList()
-
-    val intents = uniqueFolderUris.map { folderUri ->
-        Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(folderUri, DocumentsContract.Document.MIME_TYPE_DIR)
-            addFlags(
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    Intent.FLAG_ACTIVITY_NEW_TASK
-            )
-        }
-    }.toMutableList()
-
-    // Deterministic fallback: the system DocumentsUI file browser.
-    intents += Intent(Intent.ACTION_VIEW).apply {
-        setComponent(
-            ComponentName(
-                "com.android.documentsui",
-                "com.android.documentsui.FilesActivity"
-            )
-        )
-        setDataAndType(uniqueFolderUris.first(), DocumentsContract.Document.MIME_TYPE_DIR)
-        addFlags(
-            Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                Intent.FLAG_ACTIVITY_NEW_TASK
-        )
-    }
-    return intents
-}
-
-/**
- * Maps a file path's parent directory to an ExternalStorageProvider
- * document id ("primary:Music/Album", "primary:", "ABCD-EFGH:Music", ...).
- * Returns null for paths outside /storage, which cannot be addressed that way.
- */
-private fun parentDocumentIdFromPath(path: String): String? {
-    if (path.isBlank()) return null
-    val parentPath = File(path).parent?.replace('\\', '/') ?: return null
-    val prefix = "/storage/"
-    if (!parentPath.startsWith(prefix)) return null
-    val rest = parentPath.removePrefix(prefix).trim('/')
-    if (rest.isEmpty()) return null
-    val (volume, relative) = when {
-        rest == "emulated/0" || rest.startsWith("emulated/0/") ->
-            "primary" to rest.removePrefix("emulated/0").trim('/')
-        rest == "self/primary" || rest.startsWith("self/primary/") ->
-            "primary" to rest.removePrefix("self/primary").trim('/')
-        else -> {
-            val slash = rest.indexOf('/')
-            if (slash < 0) rest to ""
-            else rest.substring(0, slash) to rest.substring(slash + 1)
-        }
-    }
-    return if (relative.isEmpty()) "$volume:" else "$volume:$relative"
-}
-
-private fun openTrackLocation(context: Context, track: Track) {
-    val candidates = trackFolderIntents(context, track)
-    for (intent in candidates) {
-        try {
-            context.startActivity(intent)
-            return
-        } catch (_: Exception) {
-            // No handler, access refused, malformed URI — try the next candidate.
-        }
-    }
-    // Last resort: let the user pick an app that can open the folder.
-    candidates.firstOrNull()?.let { first ->
-        try {
-            context.startActivity(
-                Intent.createChooser(Intent(first), "Открыть папку трека")
-            )
-            return
-        } catch (_: Exception) {
-            // Fall through to the toast below.
-        }
-    }
-    Toast.makeText(
-        context,
-        "Не удалось открыть расположение файла",
-        Toast.LENGTH_SHORT
-    ).show()
 }
