@@ -43,7 +43,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material3.MaterialTheme
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -250,7 +252,10 @@ class MainActivity : ComponentActivity() {
                     mutableStateOf(checkAudioPermission())
                 }
 
-                val hasExternalIntent = remember {
+                // Keyed by the intent itself: onNewIntent() replaces it via setIntent(), and an
+                // unkeyed remember would keep the launch-time value forever, leaving a VIEW
+                // intent that arrived later stuck behind the permission screen.
+                val hasExternalIntent = remember(intent) {
                     intent?.action == Intent.ACTION_VIEW || intent?.action == Intent.ACTION_SEND
                 }
 
