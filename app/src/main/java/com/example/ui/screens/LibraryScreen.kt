@@ -52,7 +52,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -1337,7 +1338,8 @@ private fun GroupedListSection(
                                 Icon(
                                     imageVector = icon,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(36.dp)
                                 )
                             }
                         }
@@ -1482,7 +1484,7 @@ private fun GroupedListSection(
                             modifier = Modifier
                                 .size(68.dp)
                                 .clip(RoundedCornerShape(18.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.12f)),
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
                             contentAlignment = Alignment.Center
                         ) {
                             if (firstArtUri != null) {
@@ -1675,7 +1677,7 @@ private fun FolderCoverCollage(
                         model = tileRequests[2],
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.weight(1f).fillMaxWidth()
                     )
                 }
             }
@@ -2627,7 +2629,9 @@ private fun PlaylistsSection(
                                 text = subtitle.uppercase(),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (selectedCategoryTitle == "Избранное") FavoriteRed else MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = title,
@@ -2774,7 +2778,7 @@ private fun PlaylistsSection(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 5.dp)
                         .border(
-                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.18f)),
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.16f)),
                             RoundedCornerShape(22.dp)
                         )
                         .clickable { onSelectCategory("Все треки") }
@@ -2963,7 +2967,7 @@ private fun PlaylistsSection(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 5.dp)
                         .border(
-                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.18f)),
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.16f)),
                             RoundedCornerShape(22.dp)
                         )
                         .clickable { onSelectPlaylist(pl) }
