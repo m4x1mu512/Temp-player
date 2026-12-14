@@ -30,7 +30,20 @@ object TrackMoveLogger {
     )
     @Volatile var enabled: Boolean = true
 
-    private fun file(context: Context) = File(context.filesDir, FILE_NAME)
+    private fun file(context: Context): File {
+        val dir = File(context.filesDir, "logs")
+        if (!dir.exists()) dir.mkdirs()
+        val target = File(dir, FILE_NAME)
+        // Logs written by older versions directly into filesDir are migrated on first access.
+        val legacy = File(context.filesDir, FILE_NAME)
+        if (!target.exists() && legacy.exists()) {
+            try {
+                legacy.renameTo(target)
+            } catch (_: Exception) {
+            }
+        }
+        return target
+    }
 
     fun log(context: Context, event: String, details: String) {
         log(context, event) { details }
