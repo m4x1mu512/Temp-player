@@ -555,11 +555,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         playbackManager.previousTrack()
     }
 
-    @Deprecated("Previous-track behaviour is unified in PlaybackManager; the force flag is ignored")
-    fun previousTrack(forcePrevious: Boolean) {
-        playbackManager.previousTrack()
-    }
-
     fun seekTo(positionMs: Long) {
         playbackManager.seekTo(positionMs)
     }
