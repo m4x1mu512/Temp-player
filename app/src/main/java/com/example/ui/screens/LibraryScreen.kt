@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -115,6 +116,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -159,12 +161,20 @@ fun LibraryScreen(
     val musicFolders by viewModel.musicFolders.collectAsStateWithLifecycle()
     val musicFolderSetupCompleted by viewModel.musicFolderSetupCompleted.collectAsStateWithLifecycle()
     val allTracksOrdered by viewModel.allTracksOrdered.collectAsStateWithLifecycle()
-    val currentQueue by viewModel.currentQueue.collectAsStateWithLifecycle()
-    val currentQueueIndex by viewModel.currentQueueIndex.collectAsStateWithLifecycle()
+    val currentQueueState by viewModel.currentQueueState.collectAsStateWithLifecycle()
+    val currentQueue = currentQueueState.tracks
+    val currentQueueIndex = currentQueueState.currentIndex
     val openQueueEvent by viewModel.openQueueEvent.collectAsStateWithLifecycle()
     val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
-    val folderGroups by viewModel.folderGroups.collectAsStateWithLifecycle()
+    // Folders are grouped by full parent path here, not by leaf name: two different
+    // folders with the same leaf name (".../Music/Live" vs ".../Podcasts/Live") must
+    // not merge into one group. The card still displays the leaf name only.
+    val folderGroupsByPath = remember(displayedTracks) {
+        displayedTracks.groupBy { track ->
+            track.path.substringBeforeLast('/').ifBlank { track.folderName }
+        }
+    }
     val artistGroups by viewModel.artistGroups.collectAsStateWithLifecycle()
     val albumGroups by viewModel.albumGroups.collectAsStateWithLifecycle()
 
@@ -190,13 +200,26 @@ fun LibraryScreen(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri: Uri? ->
         if (uri != null) {
-            try {
+            // Read-only grant: the app only scans folders, and asking for WRITE makes
+            // providers that grant read-only access reject the whole persistable grant.
+            val permissionTaken = try {
                 context.contentResolver.takePersistableUriPermission(
                     uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
-            } catch (_: Exception) { }
-            viewModel.addMusicFolder(uri.toString())
+                true
+            } catch (_: Exception) {
+                false
+            }
+            if (permissionTaken) {
+                viewModel.addMusicFolder(uri.toString())
+            } else {
+                Toast.makeText(
+                    context,
+                    "Не удалось закрепить доступ к папке — папка не добавлена",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
 
@@ -226,29 +249,28 @@ fun LibraryScreen(
     val onShuffleTracksCallback: (List<Track>) -> Unit = remember(viewModel) {
         { tracks -> if (tracks.isNotEmpty()) viewModel.playWithShuffle(tracks) }
     }
+    val onAddTracksToQueueCallback: (List<Track>) -> Unit = remember(viewModel) {
+        { tracks -> viewModel.addTracksToQueue(tracks) }
+    }
 
-    // Dedicated filter drilldown states per library section
+    // Dedicated filter drilldown states per library section. Only the selected title
+    // is kept: the track list itself always comes live from the groups flows, so an
+    // open drilldown reflects scans/metadata edits instead of a stale snapshot.
     var selectedFolderTitle by remember { mutableStateOf<String?>(null) }
-    var selectedFolderTracks by remember { mutableStateOf<List<Track>?>(null) }
 
     var selectedPlaylistCategoryTitle by remember { mutableStateOf<String?>(null) }
     var selectedPlaylist by remember { mutableStateOf<Playlist?>(null) }
 
     var selectedAlbumTitle by remember { mutableStateOf<String?>(null) }
-    var selectedAlbumTracks by remember { mutableStateOf<List<Track>?>(null) }
 
     var selectedArtistTitle by remember { mutableStateOf<String?>(null) }
-    var selectedArtistTracks by remember { mutableStateOf<List<Track>?>(null) }
 
     val resetAllDrilldowns = {
         selectedFolderTitle = null
-        selectedFolderTracks = null
         selectedPlaylistCategoryTitle = null
         selectedPlaylist = null
         selectedAlbumTitle = null
-        selectedAlbumTracks = null
         selectedArtistTitle = null
-        selectedArtistTracks = null
     }
 
     if (!musicFolderSetupCompleted) {
@@ -307,7 +329,6 @@ fun LibraryScreen(
         when (pagerState.currentPage) {
             1 -> {
                 selectedFolderTitle = null
-                selectedFolderTracks = null
             }
             2 -> {
                 selectedPlaylistCategoryTitle = null
@@ -315,11 +336,9 @@ fun LibraryScreen(
             }
             3 -> {
                 selectedAlbumTitle = null
-                selectedAlbumTracks = null
             }
             4 -> {
                 selectedArtistTitle = null
-                selectedArtistTracks = null
             }
             else -> resetAllDrilldowns()
         }
@@ -400,6 +419,7 @@ fun LibraryScreen(
         modifier = modifier.testTag("library_screen"),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
+            val isLightTheme = MaterialTheme.colorScheme.background.luminance() > 0.5f
             val glassShape = RoundedCornerShape(bottomStart = 26.dp, bottomEnd = 26.dp)
             Column(
                 modifier = Modifier
@@ -407,10 +427,17 @@ fun LibraryScreen(
                     .clip(glassShape)
                     .background(
                         brush = Brush.verticalGradient(
-                            colors = listOf(
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.91f)
-                            )
+                            colors = if (isLightTheme) {
+                                listOf(
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.96f),
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.90f)
+                                )
+                            } else {
+                                listOf(
+                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.91f)
+                                )
+                            }
                         ),
                         shape = glassShape
                     )
@@ -419,22 +446,15 @@ fun LibraryScreen(
                         shape = glassShape
                     )
                     .statusBarsPadding()
-                    .padding(top = 9.dp, bottom = 12.dp)
+                    .padding(top = 4.dp, bottom = 6.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 20.dp, end = 12.dp, bottom = 9.dp),
+                        .padding(start = 20.dp, end = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "ВАША МУЗЫКА",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.8.sp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
                         Text(
                             text = when (pagerState.currentPage) {
                                 0 -> "Сейчас в очереди"
@@ -444,7 +464,7 @@ fun LibraryScreen(
                                 4 -> "Исполнители"
                                 else -> "Поиск"
                             },
-                            style = MaterialTheme.typography.titleLarge,
+                            style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -453,14 +473,12 @@ fun LibraryScreen(
                         IconButton(
                             onClick = { moreMenuExpanded = true },
                             modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(15.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                                .size(36.dp)
                                 .testTag("nav_more_button")
                         ) {
                             if (isScanning) {
                                 CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
+                                    modifier = Modifier.size(17.dp),
                                     strokeWidth = 2.dp,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -468,20 +486,23 @@ fun LibraryScreen(
                                 Icon(
                                     imageVector = Icons.Default.MoreVert,
                                     contentDescription = "Меню",
-                                    tint = MaterialTheme.colorScheme.onSurface
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                         }
                         DropdownMenu(
                             expanded = moreMenuExpanded,
                             onDismissRequest = { moreMenuExpanded = false },
+                            modifier = Modifier.width(280.dp),
                             shape = RoundedCornerShape(24.dp),
                             containerColor = MaterialTheme.colorScheme.surface,
                             tonalElevation = 0.dp,
                             shadowElevation = 8.dp
                         ) {
                             DropdownMenuItem(
-                                text = { Text("Эквалайзер") },
+                                modifier = Modifier.height(60.dp),
+                                text = { Text("Эквалайзер", fontSize = 18.sp) },
                                 leadingIcon = { Icon(Icons.Default.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                                 onClick = {
                                     moreMenuExpanded = false
@@ -489,7 +510,8 @@ fun LibraryScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Таймер сна") },
+                                modifier = Modifier.height(60.dp),
+                                text = { Text("Таймер сна", fontSize = 18.sp) },
                                 leadingIcon = { Icon(Icons.Default.Bedtime, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                                 onClick = {
                                     moreMenuExpanded = false
@@ -497,7 +519,8 @@ fun LibraryScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Сканировать") },
+                                modifier = Modifier.height(60.dp),
+                                text = { Text("Сканировать", fontSize = 18.sp) },
                                 leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                                 onClick = {
                                     moreMenuExpanded = false
@@ -505,7 +528,17 @@ fun LibraryScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Сортировка") },
+                                text = { Text("Очистить очередь", fontSize = 18.sp) },
+                                leadingIcon = { Icon(Icons.Default.Clear, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    viewModel.clearQueue()
+                                },
+                                modifier = Modifier.height(60.dp).testTag("clear_playback_queue")
+                            )
+                            DropdownMenuItem(
+                                modifier = Modifier.height(60.dp),
+                                text = { Text("Сортировка", fontSize = 18.sp) },
                                 leadingIcon = { Icon(Icons.Default.Sort, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                                 onClick = {
                                     moreMenuExpanded = false
@@ -513,7 +546,8 @@ fun LibraryScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Настройки") },
+                                modifier = Modifier.height(60.dp),
+                                text = { Text("Настройки", fontSize = 18.sp) },
                                 leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                                 onClick = {
                                     moreMenuExpanded = false
@@ -701,6 +735,7 @@ fun LibraryScreen(
                                     Box(modifier = Modifier.fillMaxSize()) {
                                         ReorderableTrackList(
                                             tracks = queueTracks,
+                                            entryIds = currentQueueState.entryIds,
                                             currentTrack = currentTrack,
                                             isPlaying = isPlaying,
                                             currentTrackIndex = currentQueueIndex.takeIf { it in queueTracks.indices },
@@ -725,7 +760,7 @@ fun LibraryScreen(
                                             onAddToPlaylist = onAddToPlaylistCallback,
                                             onEditTrackInfo = onEditTrackInfoCallback,
                                             onMoveTrack = { from, to -> viewModel.moveQueueTrack(from, to) },
-                                            onRemoveFromQueue = { track -> viewModel.removeFromQueue(track) }
+                                            onRemoveFromQueue = { entryId, track -> viewModel.removeFromQueueEntry(entryId, track.id) }
                                         )
 
                                         ScrollToCurrentTrackFab(
@@ -749,27 +784,22 @@ fun LibraryScreen(
                             1 -> {
                                 // 2. "Папки" (с коллажем обложек и верхней карточкой)
                                 FoldersSection(
-                                    folderGroups = folderGroups,
+                                    folderGroups = folderGroupsByPath,
                                     currentTrack = currentTrack,
                                     isPlaying = isPlaying,
                                     selectedTitle = selectedFolderTitle,
                                     onSelectGroup = { title, tracks ->
                                         selectedFolderTitle = title
-                                        selectedFolderTracks = tracks
-                                    },
-                                    selectedTracks = selectedFolderTracks,
-                                    onMoveTrack = { from, to ->
-                                        selectedFolderTracks = selectedFolderTracks?.toMutableList()?.apply { add(to, removeAt(from)) }
                                     },
                                     onBackFromGroup = {
                                         selectedFolderTitle = null
-                                        selectedFolderTracks = null
                                     },
                                     onPlayTrack = { track, q -> viewModel.playTrack(track, q) },
                                     onToggleFavorite = onToggleFavoriteCallback,
                                     onAddToPlaylist = onAddToPlaylistCallback,
                                     onPlayNext = { viewModel.playNext(it) },
                                     onAddToQueue = { viewModel.addToQueue(it) },
+                                    onAddTracksToQueue = onAddTracksToQueueCallback,
                                     onEditTrackInfo = onEditTrackInfoCallback,
                                     favoriteIds = favoriteIds,
                                     onNavigateToQueue = navigateToQueueAndScrollToCurrentTrack,
@@ -812,6 +842,7 @@ fun LibraryScreen(
                                     onAddToPlaylist = onAddToPlaylistCallback,
                                     onPlayNext = { viewModel.playNext(it) },
                                     onAddToQueue = { viewModel.addToQueue(it) },
+                                    onAddTracksToQueue = onAddTracksToQueueCallback,
                                     onEditTrackInfo = onEditTrackInfoCallback,
                                     getPlaylistTracks = { viewModel.getPlaylistTracks(it) },
                                     favoriteIds = favoriteIds,
@@ -833,21 +864,16 @@ fun LibraryScreen(
                                     selectedTitle = selectedAlbumTitle,
                                     onSelectGroup = { title, tracks ->
                                         selectedAlbumTitle = title
-                                        selectedAlbumTracks = tracks
-                                    },
-                                    selectedTracks = selectedAlbumTracks,
-                                    onMoveTrack = { from, to ->
-                                        selectedAlbumTracks = selectedAlbumTracks?.toMutableList()?.apply { add(to, removeAt(from)) }
                                     },
                                     onBackFromGroup = {
                                         selectedAlbumTitle = null
-                                        selectedAlbumTracks = null
                                     },
                                     onPlayTrack = { track, q -> viewModel.playTrack(track, q) },
                                     onToggleFavorite = onToggleFavoriteCallback,
                                     onAddToPlaylist = onAddToPlaylistCallback,
                                     onPlayNext = { viewModel.playNext(it) },
                                     onAddToQueue = { viewModel.addToQueue(it) },
+                                    onAddTracksToQueue = onAddTracksToQueueCallback,
                                     onEditTrackInfo = onEditTrackInfoCallback,
                                     favoriteIds = favoriteIds,
                                     onNavigateToQueue = navigateToQueueAndScrollToCurrentTrack,
@@ -865,21 +891,16 @@ fun LibraryScreen(
                                     selectedTitle = selectedArtistTitle,
                                     onSelectGroup = { title, tracks ->
                                         selectedArtistTitle = title
-                                        selectedArtistTracks = tracks
-                                    },
-                                    selectedTracks = selectedArtistTracks,
-                                    onMoveTrack = { from, to ->
-                                        selectedArtistTracks = selectedArtistTracks?.toMutableList()?.apply { add(to, removeAt(from)) }
                                     },
                                     onBackFromGroup = {
                                         selectedArtistTitle = null
-                                        selectedArtistTracks = null
                                     },
                                     onPlayTrack = { track, q -> viewModel.playTrack(track, q) },
                                     onToggleFavorite = onToggleFavoriteCallback,
                                     onAddToPlaylist = onAddToPlaylistCallback,
                                     onPlayNext = { viewModel.playNext(it) },
                                     onAddToQueue = { viewModel.addToQueue(it) },
+                                    onAddTracksToQueue = onAddTracksToQueueCallback,
                                     onEditTrackInfo = onEditTrackInfoCallback,
                                     favoriteIds = favoriteIds,
                                     onNavigateToQueue = navigateToQueueAndScrollToCurrentTrack,
@@ -894,70 +915,6 @@ fun LibraryScreen(
                                         .fillMaxSize()
                                         .padding(top = 12.dp)
                                 ) {
-                                    Card(
-                                        shape = RoundedCornerShape(28.dp),
-                                        colors = CardDefaults.cardColors(
-                                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
-                                        ),
-                                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp)
-                                            .border(
-                                                BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)),
-                                                RoundedCornerShape(28.dp)
-                                            )
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .background(
-                                                    Brush.linearGradient(
-                                                        colors = listOf(
-                                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.12f),
-                                                            MaterialTheme.colorScheme.surface.copy(alpha = 0.10f)
-                                                        )
-                                                    )
-                                                )
-                                                .padding(start = 20.dp, top = 20.dp, end = 18.dp, bottom = 19.dp)
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(15.dp)
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(58.dp)
-                                                        .clip(RoundedCornerShape(19.dp))
-                                                        .background(MaterialTheme.colorScheme.primary),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.Search,
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(29.dp),
-                                                        tint = MaterialTheme.colorScheme.onPrimary
-                                                    )
-                                                }
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        text = "Найди свою музыку",
-                                                        style = MaterialTheme.typography.titleLarge,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = MaterialTheme.colorScheme.onSurface
-                                                    )
-                                                    Spacer(modifier = Modifier.height(5.dp))
-                                                    Text(
-                                                        text = "Треки, альбомы и исполнители — в одном поиске",
-                                                        style = MaterialTheme.typography.bodyMedium,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-
                                     OutlinedTextField(
                                         value = searchQuery,
                                         onValueChange = { viewModel.onSearchQueryChanged(it) },
@@ -1033,12 +990,16 @@ fun LibraryScreen(
                                         }
                                     }
 
-                                    if (displayedTracks.isEmpty()) {
+                                    if (searchQuery.isBlank() || displayedTracks.isEmpty()) {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .padding(horizontal = 16.dp, vertical = 8.dp),
-                                            contentAlignment = Alignment.Center
+                                            contentAlignment = if (searchQuery.isBlank()) {
+                                                Alignment.TopCenter
+                                            } else {
+                                                Alignment.Center
+                                            }
                                         ) {
                                             Column(
                                                 modifier = Modifier
@@ -1076,11 +1037,7 @@ fun LibraryScreen(
                                                 )
                                                 Spacer(modifier = Modifier.height(8.dp))
                                                 Text(
-                                                    text = if (searchQuery.isBlank()) {
-                                                        "Начни вводить название трека, альбома или исполнителя."
-                                                    } else {
-                                                        "По запросу «$searchQuery» совпадений нет. Попробуй другое название."
-                                                    },
+                                                    text = if (searchQuery.isBlank()) "Начни вводить название трека, альбома или исполнителя." else "По запросу «$searchQuery» совпадений нет. Попробуй другое название.",
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
@@ -1288,13 +1245,11 @@ private fun GroupedListSection(
     onAddToPlaylist: (Track) -> Unit,
     onPlayNext: (Track) -> Unit = {},
     onAddToQueue: (Track) -> Unit = {},
+    onAddTracksToQueue: (List<Track>) -> Unit = { list -> list.forEach(onAddToQueue) },
     onEditTrackInfo: (Track) -> Unit = {},
     favoriteIds: Set<Long> = emptySet(),
     onNavigateToQueue: () -> Unit = {},
-    onShuffleTracks: (List<Track>) -> Unit = { list -> if (list.isNotEmpty()) onPlayTrack(list.random(), list) }
-,
-    selectedTracks: List<Track>? = null,
-    onMoveTrack: (Int, Int) -> Unit = { _, _ -> }) {
+    onShuffleTracks: (List<Track>) -> Unit = { list -> if (list.isNotEmpty()) onPlayTrack(list.random(), list) }) {
     val overviewListState = rememberLazyListState()
     AnimatedContent(
         targetState = selectedTitle != null,
@@ -1302,7 +1257,7 @@ private fun GroupedListSection(
         label = "artist_drilldown_transition"
     ) { hasSelectedTitle ->
         if (hasSelectedTitle && selectedTitle != null) {
-        val tracks = selectedTracks ?: groups[selectedTitle] ?: emptyList()
+        val tracks = groups[selectedTitle] ?: emptyList()
         val listState = rememberLazyListState()
         val distinctArtUris = remember(tracks) {
             tracks.firstDistinctArtUris()
@@ -1432,7 +1387,7 @@ private fun GroupedListSection(
                                 Text("Слушать", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                             }
                             OutlinedButton(
-                                onClick = { tracks.forEach(onAddToQueue) },
+                                onClick = { onAddTracksToQueue(tracks) },
                                 contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
                                 modifier = Modifier.weight(1f).height(48.dp).testTag("add_artist_to_queue_button")
                             ) {
@@ -1464,7 +1419,8 @@ private fun GroupedListSection(
                     onPlayTrack = { track -> onPlayTrack(track, tracks) },
                     onToggleFavorite = onToggleFavorite,
                     onAddToPlaylist = onAddToPlaylist,
-                    onMoveTrack = onMoveTrack,
+                    onMoveTrack = { _, _ -> },
+                    reorderEnabled = false,
                     onEditTrackInfo = onEditTrackInfo,
                     onPlayNext = onPlayNext,
                     onAddToQueue = onAddToQueue,
@@ -1775,13 +1731,11 @@ private fun FoldersSection(
     onAddToPlaylist: (Track) -> Unit,
     onPlayNext: (Track) -> Unit = {},
     onAddToQueue: (Track) -> Unit = {},
+    onAddTracksToQueue: (List<Track>) -> Unit = { list -> list.forEach(onAddToQueue) },
     onEditTrackInfo: (Track) -> Unit = {},
     favoriteIds: Set<Long> = emptySet(),
     onNavigateToQueue: () -> Unit = {},
-    onShuffleTracks: (List<Track>) -> Unit = { list -> if (list.isNotEmpty()) onPlayTrack(list.random(), list) }
-,
-    selectedTracks: List<Track>? = null,
-    onMoveTrack: (Int, Int) -> Unit = { _, _ -> }) {
+    onShuffleTracks: (List<Track>) -> Unit = { list -> if (list.isNotEmpty()) onPlayTrack(list.random(), list) }) {
     val overviewListState = rememberLazyListState()
     AnimatedContent(
         targetState = selectedTitle != null,
@@ -1789,7 +1743,7 @@ private fun FoldersSection(
         label = "folders_drilldown_transition"
     ) { hasSelectedTitle ->
         if (hasSelectedTitle && selectedTitle != null) {
-            val tracks = selectedTracks ?: folderGroups[selectedTitle] ?: emptyList()
+            val tracks = folderGroups[selectedTitle] ?: emptyList()
         val listState = rememberLazyListState()
         val distinctArtUris = remember(tracks) {
             tracks.firstDistinctArtUris()
@@ -1871,7 +1825,7 @@ private fun FoldersSection(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = selectedTitle,
+                                text = selectedTitle.substringAfterLast('/').ifBlank { selectedTitle },
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 2,
@@ -1901,11 +1855,7 @@ private fun FoldersSection(
                                     .height(48.dp)
                                     .testTag("play_folder_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.PlayArrow,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     "Слушать",
@@ -1915,18 +1865,14 @@ private fun FoldersSection(
                             }
 
                             OutlinedButton(
-                                onClick = { tracks.forEach(onAddToQueue) },
+                                onClick = { onAddTracksToQueue(tracks) },
                                 contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
                                     .testTag("add_folder_to_queue_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.QueueMusic,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Icon(Icons.Default.QueueMusic, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(3.dp))
                                 Text(
                                     text = "Добавить\nв очередь",
@@ -1944,11 +1890,7 @@ private fun FoldersSection(
                                     .height(48.dp)
                                     .testTag("shuffle_folder_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Shuffle,
-                                    contentDescription = "Перемешать",
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Icon(Icons.Default.Shuffle, contentDescription = "Перемешать", modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(3.dp))
                                 Text(
                                     "Случайно",
@@ -1975,7 +1917,8 @@ private fun FoldersSection(
                     onPlayTrack = { track -> onPlayTrack(track, tracks) },
                     onToggleFavorite = onToggleFavorite,
                     onAddToPlaylist = onAddToPlaylist,
-                    onMoveTrack = onMoveTrack,
+                    onMoveTrack = { _, _ -> },
+                    reorderEnabled = false,
                     onEditTrackInfo = onEditTrackInfo,
                     onPlayNext = onPlayNext,
                     onAddToQueue = onAddToQueue,
@@ -2042,7 +1985,7 @@ private fun FoldersSection(
                                 RoundedCornerShape(22.dp)
                             )
                             .clickable { onSelectGroup(folderName, folderTracks) }
-                            .testTag("folder_card_$folderName")
+                            .testTag("folder_card_${folderName.substringAfterLast('/').ifBlank { folderName }}")
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -2060,7 +2003,7 @@ private fun FoldersSection(
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
-                                    text = folderName,
+                                    text = folderName.substringAfterLast('/').ifBlank { folderName },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 2,
@@ -2096,7 +2039,7 @@ private fun FoldersSection(
                                             onPlayTrack(folderTracks.first(), folderTracks)
                                         }
                                     }
-                                    .testTag("play_folder_$folderName"),
+                                    .testTag("play_folder_${folderName.substringAfterLast('/').ifBlank { folderName }}"),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -2128,13 +2071,11 @@ private fun AlbumsSection(
     onAddToPlaylist: (Track) -> Unit,
     onPlayNext: (Track) -> Unit = {},
     onAddToQueue: (Track) -> Unit = {},
+    onAddTracksToQueue: (List<Track>) -> Unit = { list -> list.forEach(onAddToQueue) },
     onEditTrackInfo: (Track) -> Unit = {},
     favoriteIds: Set<Long> = emptySet(),
     onNavigateToQueue: () -> Unit = {},
-    onShuffleTracks: (List<Track>) -> Unit = { list -> if (list.isNotEmpty()) onPlayTrack(list.random(), list) }
-,
-    selectedTracks: List<Track>? = null,
-    onMoveTrack: (Int, Int) -> Unit = { _, _ -> }) {
+    onShuffleTracks: (List<Track>) -> Unit = { list -> if (list.isNotEmpty()) onPlayTrack(list.random(), list) }) {
     val context = LocalContext.current
     val overviewGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
 
@@ -2144,7 +2085,7 @@ private fun AlbumsSection(
         label = "albums_drilldown_transition"
     ) { hasSelectedTitle ->
         if (hasSelectedTitle && selectedTitle != null) {
-        val tracks = selectedTracks ?: albumGroups[selectedTitle] ?: emptyList()
+        val tracks = albumGroups[selectedTitle] ?: emptyList()
         val listState = rememberLazyListState()
         val albumArtUri = remember(tracks) {
             tracks.firstOrNull { it.albumArtUri != null }?.albumArtUri
@@ -2270,29 +2211,53 @@ private fun AlbumsSection(
                             Button(
                                 onClick = { onPlayTrack(tracks.first(), tracks) },
                                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-                                modifier = Modifier.weight(1f).height(48.dp).testTag("play_album_button")
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("play_album_button")
                             ) {
                                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Слушать", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                Text(
+                                    "Слушать",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1
+                                )
                             }
+
                             OutlinedButton(
-                                onClick = { tracks.forEach(onAddToQueue) },
+                                onClick = { onAddTracksToQueue(tracks) },
                                 contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
-                                modifier = Modifier.weight(1f).height(48.dp).testTag("add_album_to_queue_button")
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("add_album_to_queue_button")
                             ) {
                                 Icon(Icons.Default.QueueMusic, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(3.dp))
-                                Text("Добавить\nв очередь", style = MaterialTheme.typography.labelSmall, maxLines = 2)
+                                Text(
+                                    text = "Добавить\nв очередь",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 2,
+                                    lineHeight = MaterialTheme.typography.labelSmall.lineHeight
+                                )
                             }
+
                             OutlinedButton(
                                 onClick = { onShuffleTracks(tracks) },
                                 contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
-                                modifier = Modifier.weight(1f).height(48.dp).testTag("shuffle_album_button")
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("shuffle_album_button")
                             ) {
                                 Icon(Icons.Default.Shuffle, contentDescription = "Перемешать", modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(3.dp))
-                                Text("Случайно", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                Text(
+                                    "Случайно",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1
+                                )
                             }
                         }
                     }
@@ -2313,7 +2278,8 @@ private fun AlbumsSection(
                     onPlayTrack = { track -> onPlayTrack(track, tracks) },
                     onToggleFavorite = onToggleFavorite,
                     onAddToPlaylist = onAddToPlaylist,
-                    onMoveTrack = onMoveTrack,
+                    onMoveTrack = { _, _ -> },
+                    reorderEnabled = false,
                     onEditTrackInfo = onEditTrackInfo,
                     onPlayNext = onPlayNext,
                     onAddToQueue = onAddToQueue,
@@ -2511,6 +2477,7 @@ private fun PlaylistsSection(
     onAddToPlaylist: (Track) -> Unit,
     onPlayNext: (Track) -> Unit = {},
     onAddToQueue: (Track) -> Unit = {},
+    onAddTracksToQueue: (List<Track>) -> Unit = { list -> list.forEach(onAddToQueue) },
     onEditTrackInfo: (Track) -> Unit = {},
     getPlaylistTracks: (Long) -> kotlinx.coroutines.flow.StateFlow<List<Track>>,
     favoriteIds: Set<Long> = emptySet(),
@@ -2699,7 +2666,7 @@ private fun PlaylistsSection(
                                 Text("Слушать", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                             }
                             OutlinedButton(
-                                onClick = { tracks.forEach(onAddToQueue) },
+                                onClick = { onAddTracksToQueue(tracks) },
                                 contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
                                 modifier = Modifier.weight(1f).height(48.dp).testTag("add_playlist_to_queue_button")
                             ) {

@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         FavoriteEntity::class
     ],
     version = 2,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun trackDao(): TrackDao
@@ -42,7 +42,10 @@ abstract class AppDatabase : RoomDatabase() {
                     "temp_music_player.db"
                 )
                     .addMigrations(MIGRATION_1_2)
-                    .fallbackToDestructiveMigration()
+                    // Deliberately no destructive fallback: a missing migration must fail
+                    // loudly during development/CI instead of silently wiping playlists,
+                    // favorites and custom edits on a user device. The exported schemas in
+                    // app/schemas are the source of truth for writing the next migration.
                     .build()
                 INSTANCE = instance
                 instance

@@ -6,7 +6,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,13 +16,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -61,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -82,7 +92,24 @@ import com.example.data.model.EqualizerBand
 import com.example.data.model.EqualizerPreset
 import com.example.data.model.ReverbPreset
 import com.example.ui.viewmodel.MainViewModel
+import java.util.Locale
 import kotlin.math.roundToInt
+
+/**
+ * Formats a band frequency for the UI: 3600 Hz -> "3.6 кГц", 14000 Hz -> "14 кГц".
+ *
+ * The old code used integer division and printed "3 кГц" for the 3600 Hz band.
+ */
+internal fun formatFrequencyLabel(hz: Int): String {
+    if (hz < 1000) return "$hz Гц"
+    val khz = hz / 1000f
+    val text = if (khz % 1f == 0f) {
+        khz.toInt().toString()
+    } else {
+        String.format(Locale.US, "%.1f", khz)
+    }
+    return "$text кГц"
+}
 
 @Composable
 fun EqualizerDialog(
@@ -110,24 +137,28 @@ fun EqualizerDialog(
     val playbackSpeed = viewModel?.playbackSpeed?.collectAsStateWithLifecycle()?.value ?: 1.0f
     val playbackPitch = viewModel?.playbackPitch?.collectAsStateWithLifecycle()?.value ?: 1.0f
 
+    // Use the app's selected theme and background accent palette.
+    val glassCard = MaterialTheme.colorScheme.surfaceVariant
+    val glassLime = MaterialTheme.colorScheme.primary
+    val glassText = MaterialTheme.colorScheme.onSurface
+    val glassMuted = MaterialTheme.colorScheme.onSurfaceVariant
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Card(
-            shape = RoundedCornerShape(28.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
+            shape = androidx.compose.ui.graphics.RectangleShape,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.background),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
             modifier = Modifier
-                .fillMaxWidth(0.95f)
-                .widthIn(max = 580.dp)
-                .padding(vertical = 16.dp)
+                .fillMaxSize()
                 .testTag("equalizer_dialog")
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 20.dp)
+                    .fillMaxSize()
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
                 // Header: Title & Master Power Toggle
                 Row(
@@ -156,7 +187,7 @@ fun EqualizerDialog(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
                             Text(
-                                text = "Эквалайзер и эффекты",
+                                text = "Эквалайзер",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -181,69 +212,67 @@ fun EqualizerDialog(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
-                // Primary Tabs: Эквалайзер, Аудиоэффекты, Скорость и тон
-                PrimaryTabRow(
-                    selectedTabIndex = selectedTabIndex,
-                    containerColor = Color.Transparent,
-                    divider = {},
-                    modifier = Modifier.fillMaxWidth()
+                // Three independent outlined tabs without a shared container background.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Tab(
-                        selected = selectedTabIndex == 0,
-                        onClick = { selectedTabIndex = 0 },
-                        text = {
+                    val tabItems = listOf(
+                        Triple("Эквалайзер", Icons.Default.Tune, 0),
+                        Triple("Эффекты", Icons.Default.Waves, 1),
+                        Triple("Скорость", Icons.Default.Speed, 2)
+                    )
+                    tabItems.forEach { (label, icon, index) ->
+                        val selected = selectedTabIndex == index
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                    else Color.Transparent
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.outlineVariant,
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                .clickable { selectedTabIndex = index }
+                                .padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = if (selected) MaterialTheme.colorScheme.primary else glassMuted,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "Эквалайзер",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontSize = 12.sp,
+                                text = label,
+                                color = if (selected) MaterialTheme.colorScheme.primary else glassText,
+                                fontSize = 11.sp,
                                 maxLines = 1,
                                 softWrap = false,
-                                fontWeight = if (selectedTabIndex == 0) FontWeight.Bold else FontWeight.Normal
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                             )
-                        },
-                        icon = { Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(20.dp)) }
-                    )
-                    Tab(
-                        selected = selectedTabIndex == 1,
-                        onClick = { selectedTabIndex = 1 },
-                        text = {
-                            Text(
-                                text = "Эффекты",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                fontWeight = if (selectedTabIndex == 1) FontWeight.Bold else FontWeight.Normal
-                            )
-                        },
-                        icon = { Icon(Icons.Default.Waves, contentDescription = null, modifier = Modifier.size(20.dp)) }
-                    )
-                    Tab(
-                        selected = selectedTabIndex == 2,
-                        onClick = { selectedTabIndex = 2 },
-                        text = {
-                            Text(
-                                text = "Скорость",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                fontWeight = if (selectedTabIndex == 2) FontWeight.Bold else FontWeight.Normal
-                            )
-                        },
-                        icon = { Icon(Icons.Default.Speed, contentDescription = null, modifier = Modifier.size(20.dp)) }
-                    )
+                        }
+                    }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
-                // Scrollable Content per Tab
+                // Keep the complete equalizer tab visible; secondary tabs remain scrollable.
                 Box(
                     modifier = Modifier
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState())
+                        .weight(1f)
+                        .then(if (selectedTabIndex == 0 || selectedTabIndex == 1) Modifier else Modifier.verticalScroll(rememberScrollState()))
                 ) {
                     when (selectedTabIndex) {
                         0 -> EqualizerTabContent(
@@ -285,20 +314,56 @@ fun EqualizerDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-                // Dialog Bottom Actions
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(
-                        onClick = onDismiss,
-                        shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier.testTag("equalizer_close_button")
+                // Fixed bottom actions, matching the reference layout.
+                if (selectedTabIndex == 0 || selectedTabIndex == 1 || selectedTabIndex == 2) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("Готово", fontWeight = FontWeight.SemiBold)
+                        OutlinedButton(
+                            onClick = {
+                                when (selectedTabIndex) {
+                                    0 -> viewModel?.resetEqualizer()
+                                    1 -> viewModel?.resetAudioEffects()
+                                    2 -> viewModel?.resetPlaybackSpeedAndPitch()
+                                }
+                            },
+                            enabled = selectedTabIndex != 0 || isEnabled,
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.weight(1f).height(52.dp)
+                        ) {
+                            Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Сбросить", maxLines = 1, fontSize = 13.sp)
+                        }
+                        Button(
+                            onClick = onDismiss,
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.weight(1f).height(52.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        ) {
+                            Text("✓", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Применить", maxLines = 1, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Button(
+                            onClick = onDismiss,
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.testTag("equalizer_close_button")
+                        ) {
+                            Text("Готово", fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
@@ -320,94 +385,177 @@ private fun EqualizerTabContent(
     onPreampChanged: (Int) -> Unit,
     onReset: () -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        // Presets Chips
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
         Text(
             text = "Пресеты",
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary,
+            color = MaterialTheme.colorScheme.onSurface,
             fontWeight = FontWeight.SemiBold
         )
-        Spacer(modifier = Modifier.height(6.dp))
-
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             EqualizerPreset.entries.forEach { preset ->
                 FilterChip(
                     selected = currentPreset == preset,
                     onClick = { onPresetSelected(preset) },
-                    label = { Text(preset.displayName, style = MaterialTheme.typography.bodySmall) },
+                    label = { Text(preset.displayName, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
                     enabled = isEnabled,
                     modifier = Modifier.testTag("preset_${preset.name.lowercase()}"),
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.primary,
                         selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                     ),
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(18.dp)
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Visual Frequency Response Curve
         if (bands.isNotEmpty()) {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("АЧХ", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Text("Уровень, дБ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    FrequencyResponseCurveView(
+                        bands = bands,
+                        isEnabled = isEnabled,
+                        modifier = Modifier.fillMaxWidth().height(78.dp)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        bands.forEach { band ->
+                            val frequencyLabel = formatFrequencyLabel(band.centerFreqHz)
+                            Text(
+                                frequencyLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Полосы частот", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Text("−12 … +12 дБ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        bands.forEach { band ->
+                            val freqText = formatFrequencyLabel(band.centerFreqHz)
+                            val dbValue = band.levelMilliBels.toFloat() / 100f
+                            val dbText = if (dbValue > 0) {
+                                String.format(Locale.US, "+%.1f", dbValue)
+                            } else {
+                                String.format(Locale.US, "%.1f", dbValue)
+                            }
+
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(
+                                    modifier = Modifier.width(42.dp).height(190.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    VerticalBandSlider(
+                                        value = band.levelMilliBels.toFloat(),
+                                        enabled = isEnabled,
+                                        onValueChange = { newMilliBels ->
+                                            val quantized = ((newMilliBels / 25f).roundToInt() * 25)
+                                                .coerceIn(-1200, 1200).toShort()
+                                            onBandLevelChanged(band.bandIndex, quantized)
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .testTag("band_slider_${band.bandIndex}")
+                                    )
+                                }
+                                Text(
+                                    text = freqText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = dbText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (band.levelMilliBels != 0.toShort()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
             Text(
-                text = "Амплитудно-частотная характеристика (АЧХ)",
-                style = MaterialTheme.typography.labelSmall,
+                text = "Эквалайзер недоступен на данном устройстве",
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(modifier = Modifier.height(6.dp))
-            FrequencyResponseCurveView(
-                bands = bands,
-                isEnabled = isEnabled,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(90.dp)
-            )
-            Spacer(modifier = Modifier.height(14.dp))
         }
 
-        // Headroom / Preamp protection slider
+        Spacer(modifier = Modifier.weight(1f))
+
         Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-            modifier = Modifier.fillMaxWidth()
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)),
+            modifier = Modifier.fillMaxWidth().offset(y = (-8).dp)
         ) {
-            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text(
-                            text = "Предусиление (Preamp Headroom)",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "Защита от перегрузки при усилении частот",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 11.sp
-                        )
+                        Text("Предусиление", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Text("Общий уровень громкости", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     val preampDb = eqPreamp / 100f
-                    val preampFormatted = if (preampDb > 0) "+%.1f дБ".format(preampDb) else "%.1f дБ".format(preampDb)
-                    Text(
-                        text = preampFormatted,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    val preampFormatted = if (preampDb > 0) {
+                        String.format(Locale.US, "+%.1f дБ", preampDb)
+                    } else {
+                        String.format(Locale.US, "%.1f дБ", preampDb)
+                    }
+                    Text(preampFormatted, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                 }
-
-                Slider(
+                DotSlider(
                     value = eqPreamp.toFloat(),
                     onValueChange = {
                         val quantized = ((it / 50f).roundToInt() * 50).coerceIn(-1200, 600)
@@ -415,124 +563,66 @@ private fun EqualizerTabContent(
                     },
                     valueRange = -1200f..600f,
                     enabled = isEnabled,
-                    colors = SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.primary,
-                        activeTrackColor = MaterialTheme.colorScheme.primary
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().height(30.dp)
                 )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Frequency Bands Header with Reset Button
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Полосы частот",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold
-            )
-
-            TextButton(
-                onClick = onReset,
-                enabled = isEnabled,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-            ) {
-                Icon(
-                    Icons.Default.RestartAlt,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Сбросить в 0 дБ", style = MaterialTheme.typography.labelSmall)
-            }
-        }
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        if (bands.isEmpty()) {
-            Text(
-                text = "Эквалайзер недоступен на данном устройстве",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 12.dp)
-            )
-        } else {
-            bands.forEach { band ->
-                val freqText = if (band.centerFreqHz >= 1000) {
-                    "${band.centerFreqHz / 1000} кГц"
-                } else {
-                    "${band.centerFreqHz} Гц"
-                }
-
-                val dbValue = band.levelMilliBels.toFloat() / 100f
-                val dbText = if (dbValue > 0) "+%.1f дБ".format(dbValue) else "%.1f дБ".format(dbValue)
-
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            // Frequency label
-                            Text(
-                                text = freqText,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-
-                            // Current dB value
-                            Text(
-                                text = dbText,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = if (band.levelMilliBels != 0.toShort()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        // Full-width extended slider for maximum finger control
-                        Slider(
-                            value = band.levelMilliBels.toFloat(),
-                            onValueChange = { newMilliBels ->
-                                val quantized = ((newMilliBels / 25f).roundToInt() * 25).coerceIn(-1200, 1200).toShort()
-                                onBandLevelChanged(band.bandIndex, quantized)
-                            },
-                            valueRange = -1200f..1200f,
-                            enabled = isEnabled,
-                            colors = SliderDefaults.colors(
-                                thumbColor = MaterialTheme.colorScheme.primary,
-                                activeTrackColor = MaterialTheme.colorScheme.primary,
-                                inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("band_slider_${band.bandIndex}")
-                        )
-                    }
-                }
             }
         }
     }
 }
 
 // ==========================================
+@Composable
+private fun VerticalBandSlider(
+    value: Float,
+    enabled: Boolean,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val activeColor = MaterialTheme.colorScheme.primary
+    val inactiveColor = MaterialTheme.colorScheme.outlineVariant
+    val thumbBaseColor = MaterialTheme.colorScheme.surfaceVariant
+    val disabledColor = MaterialTheme.colorScheme.onSurfaceVariant
+    fun updateFromY(y: Float, height: Float) {
+        if (!enabled || height <= 0f) return
+        val fraction = (1f - (y / height)).coerceIn(0f, 1f)
+        onValueChange(-1200f + fraction * 2400f)
+    }
+
+    Canvas(
+        modifier = modifier
+            .pointerInput(enabled) {
+                detectTapGestures { position -> updateFromY(position.y, size.height.toFloat()) }
+            }
+            .pointerInput(enabled) {
+                detectDragGestures(
+                    onDragStart = { position -> updateFromY(position.y, size.height.toFloat()) },
+                    onDrag = { change, _ ->
+                        updateFromY(change.position.y, size.height.toFloat())
+                        change.consume()
+                    }
+                )
+            }
+    ) {
+        val centerX = size.width / 2f
+        val top = 8.dp.toPx()
+        val bottom = size.height - 8.dp.toPx()
+        val fraction = ((value + 1200f) / 2400f).coerceIn(0f, 1f)
+        val thumbY = bottom - fraction * (bottom - top)
+        val railWidth = 5.dp.toPx()
+
+        drawLine(inactiveColor, Offset(centerX, top), Offset(centerX, bottom), railWidth, cap = StrokeCap.Round)
+        drawLine(
+            if (enabled) activeColor else inactiveColor,
+            Offset(centerX, thumbY),
+            Offset(centerX, bottom),
+            railWidth,
+            cap = StrokeCap.Round
+        )
+        drawCircle(thumbBaseColor, 12.dp.toPx(), Offset(centerX, thumbY))
+        drawCircle(if (enabled) activeColor else disabledColor, 9.dp.toPx(), Offset(centerX, thumbY))
+    }
+}
+
 // TAB 2: AUDIO EFFECTS CONTENT
 // ==========================================
 @Composable
@@ -556,30 +646,16 @@ private fun AudioEffectsTabContent(
     onResetEffects: () -> Unit
 ) {
     Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Reset Header Button
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Пространственные и звуковые эффекты",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold
-            )
-            TextButton(
-                onClick = onResetEffects,
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-            ) {
-                Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Сбросить всё", style = MaterialTheme.typography.labelSmall)
-            }
-        }
+        Text(
+            text = "Пространственные и звуковые эффекты",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
 
         // 1. Bass Boost Card
         AudioEffectCard(
@@ -591,7 +667,8 @@ private fun AudioEffectsTabContent(
             sliderValue = (bassBoostStrength / 10f).roundToInt(),
             sliderValueText = "${(bassBoostStrength / 10f).roundToInt()}%",
             onSliderChange = { onBassBoostStrengthChanged((it * 10).roundToInt()) },
-            valueRange = 0f..100f
+            valueRange = 0f..100f,
+            compact = true
         )
 
         // 2. Virtualizer Card
@@ -604,7 +681,8 @@ private fun AudioEffectsTabContent(
             sliderValue = (virtualizerStrength / 10f).roundToInt(),
             sliderValueText = "${(virtualizerStrength / 10f).roundToInt()}%",
             onSliderChange = { onVirtualizerStrengthChanged((it * 10).roundToInt()) },
-            valueRange = 0f..100f
+            valueRange = 0f..100f,
+            compact = true
         )
 
         // 3. Preset Reverb Card
@@ -613,7 +691,7 @@ private fun AudioEffectsTabContent(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(14.dp)) {
+            Column(modifier = Modifier.padding(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -652,7 +730,7 @@ private fun AudioEffectsTabContent(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
                 Row(
                     modifier = Modifier
@@ -691,9 +769,10 @@ private fun AudioEffectsTabContent(
             isEnabled = isLoudnessEnabled,
             onEnabledChange = onLoudnessEnabledChanged,
             sliderValue = loudnessGain,
-            sliderValueText = "+%.1f дБ".format(loudnessDb),
+            sliderValueText = String.format(Locale.US, "+%.1f дБ", loudnessDb),
             onSliderChange = { onLoudnessGainChanged(((it / 25f).roundToInt() * 25).coerceIn(0, 800)) },
-            valueRange = 0f..800f
+            valueRange = 0f..800f,
+            compact = true
         )
     }
 }
@@ -740,7 +819,7 @@ private fun PlaybackSpeedPitchTabContent(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(14.dp)) {
+            Column(modifier = Modifier.padding(12.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -751,17 +830,13 @@ private fun PlaybackSpeedPitchTabContent(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Скорость воспроизведения", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
                     }
-                    Text("%.2fx".format(speed), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    Text(String.format(Locale.US, "%.2fx", speed), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                 }
 
-                Slider(
+                DotSlider(
                     value = speed,
                     onValueChange = onSpeedChanged,
                     valueRange = 0.5f..2.0f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.primary,
-                        activeTrackColor = MaterialTheme.colorScheme.primary
-                    ),
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -794,7 +869,7 @@ private fun PlaybackSpeedPitchTabContent(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(14.dp)) {
+            Column(modifier = Modifier.padding(12.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -805,17 +880,13 @@ private fun PlaybackSpeedPitchTabContent(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Тональность (Pitch)", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
                     }
-                    Text("%.2fx".format(pitch), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    Text(String.format(Locale.US, "%.2fx", pitch), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                 }
 
-                Slider(
+                DotSlider(
                     value = pitch,
                     onValueChange = onPitchChanged,
                     valueRange = 0.5f..2.0f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.primary,
-                        activeTrackColor = MaterialTheme.colorScheme.primary
-                    ),
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -844,6 +915,41 @@ private fun PlaybackSpeedPitchTabContent(
     }
 }
 
+@Composable
+private fun DotSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    valueRange: ClosedFloatingPointRange<Float>,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val active = MaterialTheme.colorScheme.primary
+    Slider(
+        value = value,
+        onValueChange = onValueChange,
+        valueRange = valueRange,
+        enabled = enabled,
+        modifier = modifier,
+        colors = SliderDefaults.colors(
+            thumbColor = active,
+            activeTrackColor = active,
+            inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant,
+            disabledThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            disabledActiveTrackColor = MaterialTheme.colorScheme.onSurfaceVariant
+        ),
+        thumb = {
+            Box(
+                modifier = Modifier
+                    .size(width = 12.dp, height = 18.dp)
+                    .background(
+                        color = if (enabled) active else MaterialTheme.colorScheme.onSurfaceVariant,
+                        shape = RoundedCornerShape(3.dp)
+                    )
+            )
+        }
+    )
+}
+
 // ==========================================
 // REUSABLE AUDIO EFFECT CARD
 // ==========================================
@@ -857,14 +963,15 @@ private fun AudioEffectCard(
     sliderValue: Int,
     sliderValueText: String,
     onSliderChange: (Float) -> Unit,
-    valueRange: ClosedFloatingPointRange<Float>
+    valueRange: ClosedFloatingPointRange<Float>,
+    compact: Boolean = false
 ) {
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -901,32 +1008,21 @@ private fun AudioEffectCard(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            Row(
+            Text(
+                text = sliderValueText,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Bold,
+                color = if (isEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Slider(
-                    value = sliderValue.toFloat(),
-                    onValueChange = onSliderChange,
-                    valueRange = valueRange,
-                    enabled = isEnabled,
-                    colors = SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.primary,
-                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                        inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
-                    ),
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = sliderValueText,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.width(52.dp),
-                    textAlign = TextAlign.End
-                )
-            }
+                textAlign = TextAlign.End
+            )
+            DotSlider(
+                value = sliderValue.toFloat(),
+                onValueChange = onSliderChange,
+                valueRange = valueRange,
+                enabled = isEnabled,
+                modifier = Modifier.fillMaxWidth().height(30.dp)
+            )
         }
     }
 }

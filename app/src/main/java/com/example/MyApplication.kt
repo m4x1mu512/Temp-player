@@ -11,6 +11,7 @@ class MyApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         CrashLogger.init(this)
+        com.example.service.PlaybackDiagnostics.init(this)
     }
 
     override fun newImageLoader(): ImageLoader {

@@ -1,13 +1,30 @@
-import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.io.FileInputStream
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.roborazzi)
-  alias(libs.plugins.secrets)
-  alias(libs.plugins.google.services)
 }
+
+val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+if (keystorePropertiesFile.isFile) {
+  FileInputStream(keystorePropertiesFile).use(keystoreProperties::load)
+  val requiredProperties = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+  val missingProperties = requiredProperties.filter {
+    keystoreProperties.getProperty(it).isNullOrBlank()
+  }
+  check(missingProperties.isEmpty()) {
+    "Invalid keystore.properties: missing " + missingProperties.joinToString()
+  }
+  val configuredKeystore = rootProject.file(keystoreProperties.getProperty("storeFile"))
+  check(configuredKeystore.isFile) {
+    "Release keystore not found: $configuredKeystore"
+  }
+}
+val releaseSigningConfigured = keystorePropertiesFile.isFile
 
 android {
   namespace = "com.example"
@@ -18,18 +35,19 @@ android {
     minSdk = 26
     targetSdk = 36
     versionCode = 1
-    versionName = "1.0"
+    versionName = "1.0.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
   signingConfigs {
-    create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
-      storeFile = file(keystorePath)
-      storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
-      keyPassword = System.getenv("KEY_PASSWORD")
+    if (releaseSigningConfigured) {
+      create("release") {
+        storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
+        storePassword = keystoreProperties.getProperty("storePassword")
+        keyAlias = keystoreProperties.getProperty("keyAlias")
+        keyPassword = keystoreProperties.getProperty("keyPassword")
+      }
     }
     create("debugConfig") {
       val rootKeystore = file("${rootDir}/debug.keystore")
@@ -50,7 +68,13 @@ android {
       isMinifyEnabled = true
       isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      signingConfig = signingConfigs.getByName("release")
+      // Local builds are signed when keystore.properties is present. CI intentionally
+      // builds an unsigned AAB to verify the release/R8 variant without storing secrets.
+      signingConfig = if (releaseSigningConfigured) {
+        signingConfigs.getByName("release")
+      } else {
+        null
+      }
     }
     debug { signingConfig = signingConfigs.getByName("debugConfig") }
     // Target for the :benchmark module: release-like (R8 on, so measurements match what ships)
@@ -71,22 +95,37 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all {
+        // Robolectric downloads Android framework jars at test runtime (outside
+        // Gradle's dependency resolver). Use Maven Central's canonical endpoint
+        // rather than repo1, which has intermittently failed in GitHub Actions.
+        it.systemProperty(
+          "robolectric.dependency.repo.url",
+          "https://repo.maven.apache.org/maven2"
+        )
+      }
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
   }
+  lint {
+    // Blocking again: the 61 pre-existing errors are fixed (Media3 UnstableApi
+    // opted in via lint.xml, API-27 theme attributes moved to values-v27).
+    // Warnings (version nags, UseKtx, ...) do not fail the build.
+    abortOnError = true
+  }
 }
 
-// Configure the Secrets Gradle Plugin to use .env and .env.example files
-// to match the convention used in Web projects.
-secrets {
-  propertiesFileName = ".env"
-  defaultPropertiesFileName = ".env.example"
-  ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+// Room schema snapshots: every build writes them here. Commit app/schemas/*.json so the
+// next migration is written (and tested) against the exact previous schema.
+ksp {
+  arg("room.schemaLocation", "$projectDir/schemas")
 }
-
-googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.

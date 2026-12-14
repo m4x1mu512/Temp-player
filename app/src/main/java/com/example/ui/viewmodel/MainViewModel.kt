@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
@@ -10,6 +11,7 @@ import com.example.data.model.AccentColor
 import com.example.data.model.AudioTrackSpecs
 import com.example.data.model.EqualizerBand
 import com.example.data.model.EqualizerPreset
+import com.example.data.model.ExpandedPlayerSkin
 import com.example.data.model.MiniPlayerBgMode
 import com.example.data.model.Playlist
 import com.example.data.model.RepeatMode
@@ -127,6 +129,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeMusicFolder(uri: String) {
         viewModelScope.launch {
+            // Release the persisted SAF grant best-effort, otherwise removed folders keep
+            // their grants forever (the system only allows a limited number per package).
+            // Providers may have granted read-only, so fall back to releasing READ alone.
+            val resolver = getApplication<Application>().contentResolver
+            try {
+                resolver.releasePersistableUriPermission(
+                    Uri.parse(uri),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            } catch (_: Exception) {
+                try {
+                    resolver.releasePersistableUriPermission(
+                        Uri.parse(uri),
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                } catch (_: Exception) {
+                }
+            }
             settingsDataStore.saveMusicFolders(musicFolders.value.filterNot { it == uri })
         }
     }
@@ -231,8 +251,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             tracks.filter {
                 it.title.contains(q, ignoreCase = true) ||
                         it.artist.contains(q, ignoreCase = true) ||
-                        it.album.contains(q, ignoreCase = true) ||
-                        it.folderName.contains(q, ignoreCase = true)
+                        it.album.contains(q, ignoreCase = true)
             }
         }
         sortTrackList(filtered, sort)
@@ -317,6 +336,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Playback States from Manager
     val currentTrack: StateFlow<Track?> = playbackManager.currentTrack
     val trackAudioSpecs: StateFlow<AudioTrackSpecs?> = playbackManager.trackAudioSpecs
+    val currentQueueState: StateFlow<com.example.service.PlaybackQueueState> = playbackManager.queueState
     val currentQueue: StateFlow<List<Track>> = playbackManager.queue
     val currentQueueIndex: StateFlow<Int> = playbackManager.queueIndex
     val isPlaying: StateFlow<Boolean> = playbackManager.isPlaying
@@ -406,6 +426,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = true
     )
 
+    val expandedPlayerSkin: StateFlow<ExpandedPlayerSkin> = settingsDataStore.expandedPlayerSkinFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = ExpandedPlayerSkin.CLASSIC
+    )
+
     val replayGainEnabled: StateFlow<Boolean> = playbackManager.isReplayGainEnabled
     val crossfadeEnabled: StateFlow<Boolean> = playbackManager.isCrossfadeEnabled
     val crossfadeDurationSeconds: StateFlow<Int> = playbackManager.crossfadeDurationSeconds
@@ -428,11 +454,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     settingsDataStore.saveCustomAllTracksOrder(sortedIds)
                 }
 
-                val queue = playbackManager.queue.value
-                if (queue.isNotEmpty()) {
-                    val sortedQueue = sortTrackList(queue, order)
-                    playbackManager.setQueue(sortedQueue)
-                }
+                // Deliberately NOT re-sorting the playback queue here: changing the
+                // library display sort must not silently reorder what the user arranged
+                // to play next.
 
                 val favs = if (favoriteTracks.value.isNotEmpty()) favoriteTracks.value else repository.favoriteTracks.first()
                 if (favs.isNotEmpty()) {
@@ -712,8 +736,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         playbackManager.setQueue(queue)
     }
 
-    fun removeFromQueue(track: Track) {
-        playbackManager.removeTrackFromQueue(track)
+    fun addTracksToQueue(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        val queue = playbackManager.queue.value.toMutableList()
+        queue.addAll(tracks)
+        playbackManager.setQueue(queue)
+    }
+
+    fun removeFromQueueAt(index: Int) {
+        playbackManager.removeTrackFromQueueAt(index)
+    }
+
+    fun removeFromQueueEntry(entryId: Long, trackId: Long) {
+        playbackManager.removeTrackFromQueueEntry(entryId, trackId)
+    }
+
+    fun clearQueue() {
+        playbackManager.clearQueue()
     }
 
     fun moveQueueTrack(fromIndex: Int, toIndex: Int) {
@@ -956,6 +995,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setExpandedPlayerSkin(skin: ExpandedPlayerSkin) {
+        viewModelScope.launch {
+            settingsDataStore.setExpandedPlayerSkin(skin)
+        }
+    }
+
     fun setReplayGainEnabled(enabled: Boolean) {
         viewModelScope.launch {
             playbackManager.setReplayGainEnabled(enabled)
@@ -977,14 +1022,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun resetSettings() {
         viewModelScope.launch {
             settingsDataStore.resetSettings()
+            // Clearing the store does not touch the in-memory copies of the manual orders.
+            // Before this fix the library kept the arrangement the user had made before the
+            // reset, even though the stored order was gone.
+            _sortOrder.value = SortOrder.BY_TITLE
+            _inMemoryAllTracksOrder.value = null
+            _inMemoryFavoriteOrder.value = null
+            _inMemoryPlaylistOrder.values.forEach { it.value = null }
             playbackManager.cancelSleepTimer()
             playbackManager.setRepeatMode(RepeatMode.OFF)
+            playbackManager.setShuffle(false)
             playbackManager.setEqualizerPreset(EqualizerPreset.FLAT)
             playbackManager.setEqualizerEnabled(true)
             playbackManager.setReplayGainEnabled(true)
             playbackManager.setCrossfadeEnabled(true)
             playbackManager.setCrossfadeDurationSeconds(4)
             playbackManager.visualizerController.updateConfig(32, 1.0f)
+            playbackManager.resetAudioEffects()
+            // Speed/pitch last: their setters schedule a debounced persist that reads the
+            // current values when it runs, so it must not resurrect the pre-reset speed.
+            playbackManager.resetPlaybackSpeedAndPitch()
         }
     }
 

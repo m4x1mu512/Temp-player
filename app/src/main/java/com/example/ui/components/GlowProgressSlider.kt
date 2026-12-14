@@ -54,6 +54,7 @@ fun GlowProgressSlider(
     thumbRadius: Dp = 5.dp,
     glowRadius: Dp = 18.dp,
     glowAlpha: Float = 0.55f,
+    showThumb: Boolean = true,
     testTag: String = "player_progress_slider"
 ) {
     var isDragging by remember { mutableStateOf(false) }
@@ -109,41 +110,59 @@ fun GlowProgressSlider(
             .pointerInput(rangeLength, valueRange.start) {
                 detectTapGestures { offset ->
                     val thumbRadiusPx = thumbRadius.toPx()
-                    val availableWidth = (size.width - thumbRadiusPx * 2).coerceAtLeast(1f)
-                    val touchX = (offset.x - thumbRadiusPx).coerceIn(0f, availableWidth)
-                    val newFraction = touchX / availableWidth
-                    val newValue = valueRange.start + newFraction * rangeLength
-                    currentOnValueChange(newValue)
-                    currentOnValueChangeFinished?.invoke()
+                    val touchTolerance = trackHeight.toPx() / 2f + 2.dp.toPx()
+                    // Keep the 48.dp layout target, but accept taps only immediately
+                    // around the visible progress line, not in the empty area above it.
+                    if (abs(offset.y - size.height / 2f) <= touchTolerance) {
+                        val availableWidth = (size.width - thumbRadiusPx * 2).coerceAtLeast(1f)
+                        val touchX = (offset.x - thumbRadiusPx).coerceIn(0f, availableWidth)
+                        val newFraction = touchX / availableWidth
+                        val newValue = valueRange.start + newFraction * rangeLength
+                        currentOnValueChange(newValue)
+                        currentOnValueChangeFinished?.invoke()
+                    }
                 }
             }
             .pointerInput(rangeLength, valueRange.start) {
+                var dragStartedOnTrack = false
                 detectDragGestures(
                     onDragStart = { offset ->
-                        isDragging = true
                         val thumbRadiusPx = thumbRadius.toPx()
-                        val availableWidth = (size.width - thumbRadiusPx * 2).coerceAtLeast(1f)
-                        val touchX = (offset.x - thumbRadiusPx).coerceIn(0f, availableWidth)
-                        dragProgressFraction = (touchX / availableWidth).coerceIn(0f, 1f)
-                        val newValue = valueRange.start + dragProgressFraction * rangeLength
-                        currentOnValueChange(newValue)
+                        val touchTolerance = trackHeight.toPx() / 2f + 2.dp.toPx()
+                        dragStartedOnTrack = abs(offset.y - size.height / 2f) <= touchTolerance
+                        if (dragStartedOnTrack) {
+                            isDragging = true
+                            val availableWidth = (size.width - thumbRadiusPx * 2).coerceAtLeast(1f)
+                            val touchX = (offset.x - thumbRadiusPx).coerceIn(0f, availableWidth)
+                            dragProgressFraction = (touchX / availableWidth).coerceIn(0f, 1f)
+                            val newValue = valueRange.start + dragProgressFraction * rangeLength
+                            currentOnValueChange(newValue)
+                        }
                     },
                     onDrag = { change, _ ->
-                        change.consume()
-                        val thumbRadiusPx = thumbRadius.toPx()
-                        val availableWidth = (size.width - thumbRadiusPx * 2).coerceAtLeast(1f)
-                        val touchX = (change.position.x - thumbRadiusPx).coerceIn(0f, availableWidth)
-                        dragProgressFraction = (touchX / availableWidth).coerceIn(0f, 1f)
-                        val newValue = valueRange.start + dragProgressFraction * rangeLength
-                        currentOnValueChange(newValue)
+                        if (dragStartedOnTrack) {
+                            change.consume()
+                            val thumbRadiusPx = thumbRadius.toPx()
+                            val availableWidth = (size.width - thumbRadiusPx * 2).coerceAtLeast(1f)
+                            val touchX = (change.position.x - thumbRadiusPx).coerceIn(0f, availableWidth)
+                            dragProgressFraction = (touchX / availableWidth).coerceIn(0f, 1f)
+                            val newValue = valueRange.start + dragProgressFraction * rangeLength
+                            currentOnValueChange(newValue)
+                        }
                     },
                     onDragEnd = {
-                        isDragging = false
-                        currentOnValueChangeFinished?.invoke()
+                        if (dragStartedOnTrack) {
+                            isDragging = false
+                            currentOnValueChangeFinished?.invoke()
+                        }
+                        dragStartedOnTrack = false
                     },
                     onDragCancel = {
-                        isDragging = false
-                        currentOnValueChangeFinished?.invoke()
+                        if (dragStartedOnTrack) {
+                            isDragging = false
+                            currentOnValueChangeFinished?.invoke()
+                        }
+                        dragStartedOnTrack = false
                     }
                 )
             }
@@ -200,29 +219,27 @@ fun GlowProgressSlider(
                 )
             }
 
-            // 4. Thumb Knob (Sleek circle with subtle elevation & inner core)
-            val currentThumbRadius = if (isDragging) thumbRadiusPx * 1.25f else thumbRadiusPx
+            // 4. Optional thumb. Liquid Glass uses a continuous glowing track
+            // without a visible knob, while other player layouts keep the standard thumb.
+            if (showThumb) {
+                val currentThumbRadius = if (isDragging) thumbRadiusPx * 1.25f else thumbRadiusPx
 
-            // Subtle drop shadow under thumb
-            drawCircle(
-                color = Color.Black.copy(alpha = 0.30f),
-                radius = currentThumbRadius + 1.dp.toPx(),
-                center = Offset(thumbX, centerY + 0.5.dp.toPx())
-            )
-
-            // Main thumb body
-            drawCircle(
-                color = accentColor,
-                radius = currentThumbRadius,
-                center = Offset(thumbX, centerY)
-            )
-
-            // Crisp inner highlight
-            drawCircle(
-                color = Color.White.copy(alpha = 0.95f),
-                radius = currentThumbRadius * 0.38f,
-                center = Offset(thumbX, centerY)
-            )
+                drawCircle(
+                    color = Color.Black.copy(alpha = 0.30f),
+                    radius = currentThumbRadius + 1.dp.toPx(),
+                    center = Offset(thumbX, centerY + 0.5.dp.toPx())
+                )
+                drawCircle(
+                    color = accentColor,
+                    radius = currentThumbRadius,
+                    center = Offset(thumbX, centerY)
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.95f),
+                    radius = currentThumbRadius * 0.38f,
+                    center = Offset(thumbX, centerY)
+                )
+            }
         }
     }
 }

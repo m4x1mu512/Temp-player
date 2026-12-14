@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.UUID
 
 /**
  * Android 8-11 ship SQLite builds where SQLITE_MAX_VARIABLE_NUMBER is 999: any `IN (:ids)`
@@ -32,6 +33,39 @@ import java.io.File
  * hit that limit, so every id list is chunked well below it.
  */
 private const val SQL_VARIABLE_LIMIT = 900
+
+/**
+ * Stable id for files that have no MediaStore id (SAF-only and externally shared files).
+ * A 32-bit String.hashCode collides on large libraries; a UUID-name hash (MD5) masked to
+ * 61 bits with bit 60 always set cannot collide with real MediaStore ids (small ints) and
+ * is deterministic across processes and app versions. Existing rows are always looked up
+ * by uri/path first, so ids already stored under the old hash scheme are preserved.
+ */
+private fun stableExternalId(key: String): Long {
+    val uuid = UUID.nameUUIDFromBytes(key.toByteArray(Charsets.UTF_8))
+    return (uuid.mostSignificantBits and 0x1FFFFFFFFFFFFFFFL) or (1L shl 60)
+}
+
+/**
+ * Extensions the scanner accepts by name but the player can never decode (no APE/WavPack
+ * extractor or codec in Media3/Android). Listing them only produces tracks that error on
+ * play, so they are filtered out during scanning instead.
+ */
+private val UNSUPPORTED_AUDIO_EXTENSIONS = listOf(".ape", ".wv")
+
+/**
+ * MediaMetadataRetriever implements AutoCloseable only on API 29+.
+ * Calling close() through Kotlin's use() therefore crashes on Android 8-9.
+ * release() is available on every supported Android version.
+ */
+private inline fun <T> withMediaMetadataRetriever(block: (MediaMetadataRetriever) -> T): T {
+    val retriever = MediaMetadataRetriever()
+    return try {
+        block(retriever)
+    } finally {
+        retriever.release()
+    }
+}
 
 class MusicRepository(
     private val context: Context,
@@ -98,7 +132,8 @@ class MusicRepository(
     }
 
     fun getTracksByIdsDirect(ids: List<Long>): List<Track> {
-        val entities = trackDao.getTracksByIdsDirect(ids)
+        if (ids.isEmpty()) return emptyList()
+        val entities = ids.chunked(SQL_VARIABLE_LIMIT).flatMap { trackDao.getTracksByIdsDirect(it) }
         val favoriteIds = try {
             favoriteDao.getAllFavoriteIdsSync().toSet()
         } catch (_: Exception) {
@@ -139,10 +174,28 @@ class MusicRepository(
     suspend fun scanLocalMusic(folderUris: List<String>): Int = withContext(Dispatchers.IO) {
         if (folderUris.isEmpty()) return@withContext 0
 
+        // Keep both SAF-relative locations and legacy filesystem paths. On Android 10+
+        // MediaStore's RELATIVE_PATH + VOLUME_NAME is more reliable than DATA, whose path
+        // representation can differ between storage providers and Android versions.
+        val selectedFolderRelativePaths = folderUris.mapNotNull { rawUri ->
+            try {
+                val documentId = DocumentsContract.getTreeDocumentId(Uri.parse(rawUri))
+                val separator = documentId.indexOf(':')
+                if (separator < 0) return@mapNotNull null
+                val volume = documentId.substring(0, separator)
+                val mediaStoreVolume = if (volume.equals("primary", ignoreCase = true)) {
+                    MediaStore.VOLUME_EXTERNAL_PRIMARY
+                } else {
+                    volume
+                }
+                mediaStoreVolume to documentId.substring(separator + 1).trim('/')
+            } catch (_: Exception) {
+                null
+            }
+        }
         val selectedFolderPaths = folderUris.mapNotNull { rawUri ->
             try {
-                val treeUri = Uri.parse(rawUri)
-                val documentId = DocumentsContract.getTreeDocumentId(treeUri)
+                val documentId = DocumentsContract.getTreeDocumentId(Uri.parse(rawUri))
                 val separator = documentId.indexOf(':')
                 if (separator < 0) return@mapNotNull null
                 val volume = documentId.substring(0, separator)
@@ -157,7 +210,7 @@ class MusicRepository(
                 null
             }
         }
-        if (selectedFolderPaths.isEmpty()) return@withContext 0
+        if (selectedFolderRelativePaths.isEmpty()) return@withContext 0
 
         val scannedTracks = mutableListOf<TrackEntity>()
         val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -166,21 +219,27 @@ class MusicRepository(
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         }
 
-        val projection = arrayOf(
-            MediaStore.Audio.Media._ID,
-            MediaStore.Audio.Media.TITLE,
-            MediaStore.Audio.Media.ARTIST,
-            MediaStore.Audio.Media.ALBUM,
-            MediaStore.Audio.Media.DURATION,
-            MediaStore.Audio.Media.SIZE,
-            MediaStore.Audio.Media.DATE_ADDED,
-            MediaStore.Audio.Media.DISPLAY_NAME,
-            MediaStore.Audio.Media.ALBUM_ID,
-            MediaStore.Audio.Media.DATA,
-            MediaStore.Audio.Media.YEAR
-        )
+        val projection = buildList {
+            add(MediaStore.Audio.Media._ID)
+            add(MediaStore.Audio.Media.TITLE)
+            add(MediaStore.Audio.Media.ARTIST)
+            add(MediaStore.Audio.Media.ALBUM)
+            add(MediaStore.Audio.Media.DURATION)
+            add(MediaStore.Audio.Media.SIZE)
+            add(MediaStore.Audio.Media.DATE_ADDED)
+            add(MediaStore.Audio.Media.DISPLAY_NAME)
+            add(MediaStore.Audio.Media.ALBUM_ID)
+            add(MediaStore.Audio.Media.DATA)
+            add(MediaStore.Audio.Media.YEAR)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(MediaStore.MediaColumns.RELATIVE_PATH)
+                add(MediaStore.MediaColumns.VOLUME_NAME)
+            }
+        }.toTypedArray()
 
-        val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
+        // Audio.Media already limits the result to audio files. IS_MUSIC is not reliable
+        // for newly downloaded files and can be unset even for valid music tracks.
+        val selection: String? = null
         val sortOrder = "${MediaStore.Audio.Media.TITLE} ASC"
 
         val existingTracksMap = try {
@@ -189,14 +248,28 @@ class MusicRepository(
             emptyMap()
         }
 
+        // O(1) lookups instead of a linear scan over every existing row per scanned file
+        // (which made rescanning a large library quadratic). First row wins per key.
+        val existingByUriMap = LinkedHashMap<String, TrackEntity>()
+        val existingByPath = LinkedHashMap<String, TrackEntity>()
+        for (entity in existingTracksMap.values) {
+            if (entity.uriString.isNotBlank() && entity.uriString !in existingByUriMap) {
+                existingByUriMap[entity.uriString] = entity
+            }
+            if (entity.path.isNotBlank() && entity.path !in existingByPath) {
+                existingByPath[entity.path] = entity
+            }
+        }
+
         try {
-            context.contentResolver.query(
+            val queryCursor = context.contentResolver.query(
                 collection,
                 projection,
                 selection,
                 null,
                 sortOrder
-            )?.use { cursor ->
+            ) ?: throw IllegalStateException("Android не вернул список аудиофайлов")
+            queryCursor.use { cursor ->
                 val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
                 val titleCol = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE)
                 val artistCol = cursor.getColumnIndex(MediaStore.Audio.Media.ARTIST)
@@ -208,15 +281,46 @@ class MusicRepository(
                 val albumIdCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM_ID)
                 val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
                 val yearCol = cursor.getColumnIndex(MediaStore.Audio.Media.YEAR)
+                val relativePathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+                } else -1
+                val volumeNameCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.MediaColumns.VOLUME_NAME)
+                } else -1
 
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
                     val rawTitle = if (titleCol != -1) cursor.getString(titleCol) else null
                     val displayName = if (displayNameCol != -1) cursor.getString(displayNameCol) else null
                     val path = if (dataCol != -1) cursor.getString(dataCol) ?: "" else ""
-                    if (path.isBlank() || selectedFolderPaths.none { folder ->
+                    val relativePath = if (relativePathCol != -1) {
+                        cursor.getString(relativePathCol)?.trim('/') ?: ""
+                    } else ""
+                    val volumeName = if (volumeNameCol != -1) {
+                        cursor.getString(volumeNameCol) ?: ""
+                    } else ""
+                    val belongsToSelectedFolder = if (
+                        relativePathCol != -1 && volumeNameCol != -1 && volumeName.isNotBlank()
+                    ) {
+                        selectedFolderRelativePaths.any { (selectedVolume, selectedPath) ->
+                            volumeName.equals(selectedVolume, ignoreCase = true) &&
+                                (selectedPath.isBlank() ||
+                                    relativePath == selectedPath ||
+                                    relativePath.startsWith("$selectedPath/"))
+                        }
+                    } else {
+                        path.isNotBlank() && selectedFolderPaths.any { folder ->
                             path == folder || path.startsWith(folder.trimEnd('/') + "/")
-                        }) {
+                        }
+                    }
+                    if (!belongsToSelectedFolder) continue
+
+                    val lowerPath = path.lowercase()
+                    val lowerDisplayName = displayName?.lowercase().orEmpty()
+                    if (UNSUPPORTED_AUDIO_EXTENSIONS.any {
+                            lowerPath.endsWith(it) || lowerDisplayName.endsWith(it)
+                        }
+                    ) {
                         continue
                     }
 
@@ -270,7 +374,9 @@ class MusicRepository(
 
                     var genre = ""
 
-                    val existingRow = existingTracksMap[id]
+                    // Reuse a SAF-discovered row ID when MediaStore later indexes the
+                    // same physical file; this preserves playlist and favourite references.
+                    val existingRow = existingTracksMap[id] ?: existingByPath[path]
                     // Reading tags with MediaMetadataRetriever costs 10-50 ms per file, and
                     // the condition below used to be true for every single track on every
                     // scan (genre is always empty here), so rescanning a few thousand files
@@ -282,7 +388,7 @@ class MusicRepository(
 
                     if (needsMetadata) {
                         try {
-                            MediaMetadataRetriever().use { mmr ->
+                            withMediaMetadataRetriever { mmr ->
                                 mmr.setDataSource(context, contentUri)
                                 if (duration <= 0) {
                                     val durStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
@@ -304,7 +410,7 @@ class MusicRepository(
                         } catch (_: Exception) {
                             if (path.isNotBlank()) {
                                 try {
-                                    MediaMetadataRetriever().use { mmr ->
+                                    withMediaMetadataRetriever { mmr ->
                                         mmr.setDataSource(path)
                                         if (duration <= 0) {
                                             val durStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
@@ -349,7 +455,7 @@ class MusicRepository(
                     } else {
                         scannedTracks.add(
                             TrackEntity(
-                                id = id,
+                                id = existingRow?.id ?: id,
                                 title = title,
                                 artist = artist,
                                 album = album,
@@ -371,7 +477,217 @@ class MusicRepository(
                 }
             }
         } catch (e: Exception) {
-            e.printStackTrace()
+            throw IllegalStateException("Ошибка чтения аудиофайлов из медиатеки Android", e)
+        }
+
+        // Index of what the MediaStore phase already found, so the SAF walk below is
+        // O(1) per file instead of scanning the accumulated list every time.
+        val scannedUriStrings = HashSet<String>()
+        val scannedPaths = HashSet<String>()
+        for (track in scannedTracks) {
+            scannedUriStrings.add(track.uriString)
+            if (track.path.isNotBlank()) scannedPaths.add(track.path)
+        }
+
+        // SAF fallback: MediaStore can lag behind newly downloaded files (especially on
+        // Android 10+ and with download providers). Walk each user-granted tree directly,
+        // so an MP3 is discoverable even before Android indexes it.
+        var safScanComplete = true
+        for (rawTreeUri in folderUris) {
+            try {
+                val treeUri = Uri.parse(rawTreeUri)
+                val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
+                val pendingDocumentIds = mutableListOf(rootDocumentId)
+                val visitedDocumentIds = HashSet<String>()
+
+                while (pendingDocumentIds.isNotEmpty()) {
+                    val parentDocumentId = pendingDocumentIds.removeAt(pendingDocumentIds.lastIndex)
+                    if (!visitedDocumentIds.add(parentDocumentId)) continue
+
+                    val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
+                        treeUri,
+                        parentDocumentId
+                    )
+                    val childrenProjection = arrayOf(
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE,
+                        DocumentsContract.Document.COLUMN_SIZE,
+                        DocumentsContract.Document.COLUMN_LAST_MODIFIED
+                    )
+                    val childrenCursor = context.contentResolver.query(
+                        childrenUri,
+                        childrenProjection,
+                        null,
+                        null,
+                        null
+                    ) ?: throw IllegalStateException("SAF не вернул содержимое выбранной папки")
+
+                    childrenCursor.use { cursor ->
+                        val documentIdCol = cursor.getColumnIndexOrThrow(
+                            DocumentsContract.Document.COLUMN_DOCUMENT_ID
+                        )
+                        val displayNameCol = cursor.getColumnIndexOrThrow(
+                            DocumentsContract.Document.COLUMN_DISPLAY_NAME
+                        )
+                        val mimeTypeCol = cursor.getColumnIndexOrThrow(
+                            DocumentsContract.Document.COLUMN_MIME_TYPE
+                        )
+                        val sizeCol = cursor.getColumnIndex(
+                            DocumentsContract.Document.COLUMN_SIZE
+                        )
+                        val modifiedCol = cursor.getColumnIndex(
+                            DocumentsContract.Document.COLUMN_LAST_MODIFIED
+                        )
+
+                        while (cursor.moveToNext()) {
+                            val documentId = cursor.getString(documentIdCol) ?: continue
+                            val displayName = cursor.getString(displayNameCol) ?: continue
+                            val mimeType = cursor.getString(mimeTypeCol) ?: ""
+                            if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) {
+                                pendingDocumentIds.add(documentId)
+                                continue
+                            }
+
+                            // SAF providers do not always report a reliable MIME type, so
+                            // accept audio MIME types and common audio extensions. This keeps
+                            // newly downloaded FLAC files discoverable even before MediaStore
+                            // has indexed them.
+                            val lowerName = displayName.lowercase()
+                            if (UNSUPPORTED_AUDIO_EXTENSIONS.any(lowerName::endsWith)) continue
+                            val isAudioFile = mimeType.startsWith("audio/", ignoreCase = true) ||
+                                listOf(
+                                    ".mp3", ".flac", ".m4a", ".aac", ".ogg",
+                                    ".opus", ".wav", ".wma", ".aiff", ".aif",
+                                    ".ape", ".alac", ".wv", ".mka"
+                                ).any(lowerName::endsWith)
+                            if (!isAudioFile) continue
+
+                            val documentUri = DocumentsContract.buildDocumentUriUsingTree(
+                                treeUri,
+                                documentId
+                            )
+                            val uriString = documentUri.toString()
+                            val relativeDocumentPath = documentId.substringAfter(':', documentId)
+                            val volumeName = documentId.substringBefore(':', "primary")
+                            val absolutePath = if (volumeName.equals("primary", ignoreCase = true)) {
+                                "/storage/emulated/0/$relativeDocumentPath"
+                            } else {
+                                "/storage/$volumeName/$relativeDocumentPath"
+                            }.trimEnd('/')
+
+                            // If MediaStore already supplied this same file, do not add it twice.
+                            if (uriString in scannedUriStrings ||
+                                (absolutePath.isNotBlank() && absolutePath in scannedPaths)
+                            ) {
+                                continue
+                            }
+
+                            val existing = existingByUriMap[uriString] ?: existingByPath[absolutePath]
+                            val id = existing?.id ?: stableExternalId(uriString)
+
+                            var title = displayName.substringBeforeLast('.')
+                            var artist = "Неизвестный исполнитель"
+                            var album = "Неизвестный альбом"
+                            var duration = 0L
+                            var genre = ""
+                            var year = ""
+                            var albumArtUri: String? = existing?.albumArtUriString
+
+                            try {
+                                withMediaMetadataRetriever { retriever ->
+                                    retriever.setDataSource(context, documentUri)
+                                    retriever.extractMetadata(
+                                        MediaMetadataRetriever.METADATA_KEY_TITLE
+                                    )?.takeIf { it.isNotBlank() && it != "<unknown>" }?.let {
+                                        title = it
+                                    }
+                                    retriever.extractMetadata(
+                                        MediaMetadataRetriever.METADATA_KEY_ARTIST
+                                    )?.takeIf { it.isNotBlank() && it != "<unknown>" }?.let {
+                                        artist = it
+                                    }
+                                    retriever.extractMetadata(
+                                        MediaMetadataRetriever.METADATA_KEY_ALBUM
+                                    )?.takeIf { it.isNotBlank() && it != "<unknown>" }?.let {
+                                        album = it
+                                    }
+                                    duration = retriever.extractMetadata(
+                                        MediaMetadataRetriever.METADATA_KEY_DURATION
+                                    )?.toLongOrNull() ?: 0L
+                                    genre = retriever.extractMetadata(
+                                        MediaMetadataRetriever.METADATA_KEY_GENRE
+                                    ) ?: ""
+                                    year = retriever.extractMetadata(
+                                        MediaMetadataRetriever.METADATA_KEY_YEAR
+                                    ) ?: ""
+                                    if (albumArtUri == null) {
+                                        val pictureBytes = retriever.embeddedPicture
+                                        if (pictureBytes != null && pictureBytes.isNotEmpty()) {
+                                            val artDir = File(context.cacheDir, "album_arts").apply {
+                                                mkdirs()
+                                            }
+                                            val artFile = File(artDir, "art_$id.jpg")
+                                            artFile.writeBytes(pictureBytes)
+                                            albumArtUri = Uri.fromFile(artFile).toString()
+                                        }
+                                    }
+                                }
+                            } catch (_: Exception) {
+                                // Metadata is optional; the file itself remains a valid library item.
+                            }
+
+                            val size = if (sizeCol != -1 && !cursor.isNull(sizeCol)) {
+                                cursor.getLong(sizeCol)
+                            } else 0L
+                            val modified = if (modifiedCol != -1 && !cursor.isNull(modifiedCol)) {
+                                cursor.getLong(modifiedCol) / 1000L
+                            } else 0L
+                            val folderName = relativeDocumentPath.substringBeforeLast(
+                                '/',
+                                "Разное"
+                            ).substringAfterLast('/').ifBlank { "Разное" }
+
+                            scannedTracks.add(
+                                if (existing?.isCustomEdited == true) {
+                                    existing.copy(
+                                        duration = if (duration > 0L) duration else existing.duration,
+                                        size = size,
+                                        dateAdded = if (modified > 0L) modified else existing.dateAdded,
+                                        folderName = folderName,
+                                        path = absolutePath,
+                                        uriString = uriString,
+                                        albumArtUriString = albumArtUri ?: existing.albumArtUriString
+                                    )
+                                } else {
+                                    TrackEntity(
+                                        id = id,
+                                        title = title,
+                                        artist = artist,
+                                        album = album,
+                                        duration = duration,
+                                        uriString = uriString,
+                                        albumArtUriString = albumArtUri,
+                                        size = size,
+                                        dateAdded = if (modified > 0L) modified else
+                                            System.currentTimeMillis() / 1000L,
+                                        folderName = folderName,
+                                        path = absolutePath,
+                                        genre = genre,
+                                        year = year,
+                                        isCustomEdited = false
+                                    )
+                                }
+                            )
+                            scannedUriStrings.add(uriString)
+                            if (absolutePath.isNotBlank()) scannedPaths.add(absolutePath)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Never prune the existing library if even one granted tree could not be read.
+                safScanComplete = false
+            }
         }
 
         if (scannedTracks.isNotEmpty()) {
@@ -385,11 +701,14 @@ class MusicRepository(
                 // "too many SQL variables" for libraries above 999 tracks on Android 8-11, aborting
                 // the scan. Compute the stale ids and delete them in chunks instead.
                 val validIds = scannedTracks.mapTo(HashSet(scannedTracks.size)) { it.id }
-                val staleIds = trackDao.getAllTracksDirect()
-                    .asSequence()
-                    .map { it.id }
-                    .filterNot(validIds::contains)
-                    .toList()
+                // Only the ids are needed here. Loading every full TrackEntity inside the write
+                // transaction copied the whole library (10k+ objects with their strings) into
+                // memory on a large scan and held the database write lock for the whole pass.
+                val staleIds = if (safScanComplete) {
+                    trackDao.getAllTrackIds().filterNot(validIds::contains)
+                } else {
+                    emptyList()
+                }
                 staleIds.chunked(SQL_VARIABLE_LIMIT).forEach { chunk ->
                     trackDao.deleteTracksByIds(chunk)
                 }
@@ -432,11 +751,7 @@ class MusicRepository(
     }
 
     suspend fun toggleFavorite(trackId: Long) = withContext(Dispatchers.IO) {
-        if (favoriteDao.isFavoriteDirect(trackId)) {
-            favoriteDao.removeFavorite(trackId)
-        } else {
-            favoriteDao.addFavorite(FavoriteEntity(trackId = trackId))
-        }
+        favoriteDao.toggleFavorite(trackId)
     }
 
     suspend fun createPlaylist(name: String): Long = withContext(Dispatchers.IO) {
@@ -488,10 +803,9 @@ class MusicRepository(
         // 1. Check if already present in Room database by URI
         val existingEntity = trackDao.getTrackByUri(uriStr)
         if (existingEntity != null) {
-            val favCount = database.openHelper.readableDatabase.compileStatement(
-                "SELECT COUNT(*) FROM favorites WHERE trackId = ${existingEntity.id}"
-            ).simpleQueryForLong()
-            return@withContext existingEntity.toTrack(isFavorite = favCount > 0)
+            return@withContext existingEntity.toTrack(
+                isFavorite = favoriteDao.isFavoriteDirect(existingEntity.id)
+            )
         }
 
         // 2. If it's a MediaStore content uri, check by parsed ID
@@ -506,10 +820,9 @@ class MusicRepository(
         if (mediaStoreId != null) {
             val trackById = trackDao.getTrackById(mediaStoreId)
             if (trackById != null) {
-                val favCount = database.openHelper.readableDatabase.compileStatement(
-                    "SELECT COUNT(*) FROM favorites WHERE trackId = ${trackById.id}"
-                ).simpleQueryForLong()
-                return@withContext trackById.toTrack(isFavorite = favCount > 0)
+                return@withContext trackById.toTrack(
+                    isFavorite = favoriteDao.isFavoriteDirect(trackById.id)
+                )
             }
         }
 
@@ -521,7 +834,7 @@ class MusicRepository(
         var albumArtUriString: String? = null
 
         try {
-            MediaMetadataRetriever().use { mmr ->
+            withMediaMetadataRetriever { mmr ->
                 mmr.setDataSource(context, uri)
                 val metaTitle = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
                 val metaArtist = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
@@ -586,7 +899,7 @@ class MusicRepository(
             album = "Файловый менеджер"
         }
 
-        val generatedId = mediaStoreId ?: ((uriStr.hashCode().toLong() and 0x3FFFFFFFFFFFFFFFL) or (1L shl 60))
+        val generatedId = mediaStoreId ?: stableExternalId(uriStr)
 
         val newEntity = TrackEntity(
             id = generatedId,

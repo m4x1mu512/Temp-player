@@ -43,7 +43,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material3.MaterialTheme
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -83,19 +85,20 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
-            isServiceBound = false
+            // The service process died. The binding itself stays registered and the system
+            // re-connects it, but the service has to be started again: otherwise playback
+            // stays dead until the activity is backgrounded and foregrounded again.
+            startPlaybackService()
         }
     }
 
     private var serviceStartPosted = false
-    private var serviceStartPending = false
 
     override fun onStart() {
         super.onStart()
         viewModel.ensureVisualizerStarted()
         if (!serviceStartPosted) {
             serviceStartPosted = true
-            serviceStartPending = true
             // Create the service after the first frame. Its onCreate builds ExoPlayer and the
             // media session, and both used to sit on the launch path between onCreate and the
             // first draw. MediaSessionService promotes itself to the foreground once playback
@@ -104,18 +107,17 @@ class MainActivity : ComponentActivity() {
             Choreographer.getInstance().postFrameCallback {
                 window.decorView.post {
                     if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@post
-                    serviceStartPending = false
                     startPlaybackService()
                     bindPlaybackService()
                 }
             }
         } else {
             // Covers a start that was skipped because the activity left the foreground before
-            // the deferred callback ran.
-            if (serviceStartPending) {
-                serviceStartPending = false
-                startPlaybackService()
-            }
+            // the deferred callback ran, and restarts a service that was stopped meanwhile.
+            // Always make sure the service is running: it may have been stopped while the
+            // activity was in the background (onTaskRemoved -> stopSelf), and the players it
+            // owns are released with it.
+            startPlaybackService()
             bindPlaybackService()
         }
     }
@@ -130,12 +132,16 @@ class MainActivity : ComponentActivity() {
 
     private fun bindPlaybackService() {
         try {
-            bindService(
+            // bindService() reports whether the binding was established. Relying on
+            // onServiceConnected alone meant that a service that never connected was never
+            // unbound, which leaks the ServiceConnection with the activity.
+            isServiceBound = bindService(
                 Intent(this, PlaybackService::class.java),
                 serviceConnection,
                 Context.BIND_AUTO_CREATE
             )
         } catch (e: Exception) {
+            isServiceBound = false
             e.printStackTrace()
         }
     }
@@ -246,7 +252,10 @@ class MainActivity : ComponentActivity() {
                     mutableStateOf(checkAudioPermission())
                 }
 
-                val hasExternalIntent = remember {
+                // Keyed by the intent itself: onNewIntent() replaces it via setIntent(), and an
+                // unkeyed remember would keep the launch-time value forever, leaving a VIEW
+                // intent that arrived later stuck behind the permission screen.
+                val hasExternalIntent = remember(intent) {
                     intent?.action == Intent.ACTION_VIEW || intent?.action == Intent.ACTION_SEND
                 }
 
@@ -315,7 +324,10 @@ fun AppNavigation(viewModel: MainViewModel) {
     // Record only the destination content. The mini-player is a sibling reader above it,
     // never part of the recorded layer, preventing recursive capture and self-blur.
     val appBackdrop = rememberLayerBackdrop()
-    val backdropSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    // The Backdrop library draws the glass surfaces through RenderEffect, which arrived in
+    // Android 12 (API 31). The gate used to be Android 13, which left Android 12 without the
+    // blur as well.
+    val backdropSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val navController = rememberNavController()
     var openingQueueFromPlayer by remember { mutableStateOf(false) }
 

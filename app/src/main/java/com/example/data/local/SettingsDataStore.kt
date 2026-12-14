@@ -12,14 +12,15 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AccentColor
 import com.example.data.model.EqualizerPreset
+import com.example.data.model.ExpandedPlayerSkin
 import com.example.data.model.MiniPlayerBgMode
 import com.example.data.model.RepeatMode
 import com.example.data.model.ReverbPreset
 import com.example.data.model.SortOrder
 import com.example.data.model.ThemeMode
 import com.example.data.model.VisualizerMode
-import java.io.File
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 
@@ -38,6 +39,14 @@ class SettingsDataStore(private val context: Context) {
         private const val KEY_CACHED_LAST_POSITION = "cached_last_position"
         private const val KEY_CACHED_SORT_ORDER = "cached_sort_order"
 
+        /**
+         * Synchronous startup read, called from MainActivity.onCreate and from ViewModel
+         * initialisers on the main thread. It must stay cheap: reading the raw DataStore
+         * protobuf file here (an earlier version substring-scanned up to 512 KB of it for
+         * the theme key) blocked first frame on disk IO. The SharedPreferences cache covers
+         * restarts; a legacy install without a cache simply starts with SYSTEM and the
+         * themeModeFlow resolves the stored DataStore value as soon as it emits.
+         */
         fun getInitialThemeMode(context: Context): ThemeMode {
             val prefs = context.getSharedPreferences(PREFS_CACHE_NAME, Context.MODE_PRIVATE)
             val name = prefs.getString(KEY_CACHED_THEME_MODE, null)
@@ -48,26 +57,6 @@ class SettingsDataStore(private val context: Context) {
                     ThemeMode.SYSTEM
                 }
             }
-
-            // Fallback for existing installations: scan DataStore preferences file synchronously
-            try {
-                val dataStoreFile = File(context.filesDir, "datastore/temp_settings.preferences_pb")
-                if (dataStoreFile.exists()) {
-                    val content = dataStoreFile.readBytes().toString(Charsets.ISO_8859_1)
-                    if (content.contains("theme_mode")) {
-                        val detected = when {
-                            content.contains("DARK") -> ThemeMode.DARK
-                            content.contains("LIGHT") -> ThemeMode.LIGHT
-                            content.contains("SYSTEM") -> ThemeMode.SYSTEM
-                            else -> null
-                        }
-                        if (detected != null) {
-                            saveCachedThemeMode(context, detected)
-                            return detected
-                        }
-                    }
-                }
-            } catch (_: Exception) {}
 
             return ThemeMode.SYSTEM
         }
@@ -131,6 +120,8 @@ class SettingsDataStore(private val context: Context) {
         private val KEY_MINI_PLAYER_BG_MODE = stringPreferencesKey("mini_player_bg_mode")
         private val KEY_MINI_PLAYER_CUSTOM_COLOR = longPreferencesKey("mini_player_custom_color")
         private val KEY_AUTO_ROTATE = booleanPreferencesKey("auto_rotate")
+        private val KEY_LIQUID_GLASS_PLAYER_ENABLED = booleanPreferencesKey("liquid_glass_player_enabled")
+        private val KEY_EXPANDED_PLAYER_SKIN = stringPreferencesKey("expanded_player_skin")
         private val KEY_REPLAY_GAIN_ENABLED = booleanPreferencesKey("replay_gain_enabled")
         private val KEY_CROSSFADE_ENABLED = booleanPreferencesKey("crossfade_enabled")
         private val KEY_CROSSFADE_DURATION_SECONDS = intPreferencesKey("crossfade_duration_seconds")
@@ -168,21 +159,34 @@ class SettingsDataStore(private val context: Context) {
     fun getInitialCustomAllTracksOrder(): List<Long> {
         val prefs = context.getSharedPreferences(PREFS_CACHE_NAME, Context.MODE_PRIVATE)
         val raw = prefs.getString(KEY_CACHED_CUSTOM_ALL_TRACKS_ORDER, null) ?: ""
-        if (raw.isNotBlank()) {
-            return raw.split(",").mapNotNull { it.trim().toLongOrNull() }
-        }
-        val queueRaw = prefs.getString(KEY_CACHED_QUEUE_TRACK_IDS, null) ?: ""
-        return if (queueRaw.isBlank()) emptyList() else queueRaw.split(",").mapNotNull { it.trim().toLongOrNull() }
+        return if (raw.isBlank()) emptyList() else raw.split(",").mapNotNull { it.trim().toLongOrNull() }
     }
 
+    /**
+     * Reads the saved queue only. Falling back to the library's manual order here made an
+     * intentionally empty queue restore the whole library as the playback queue on next start.
+     */
     fun getInitialQueueTrackIds(): List<Long> {
         val prefs = context.getSharedPreferences(PREFS_CACHE_NAME, Context.MODE_PRIVATE)
         val raw = prefs.getString(KEY_CACHED_QUEUE_TRACK_IDS, null) ?: ""
-        if (raw.isNotBlank()) {
-            return raw.split(",").mapNotNull { it.trim().toLongOrNull() }
+        return if (raw.isBlank()) emptyList() else raw.split(",").mapNotNull { it.trim().toLongOrNull() }
+    }
+
+    /**
+     * Returns null only when no queue snapshot has ever been saved. An empty list is a
+     * deliberately saved empty queue and must not be confused with missing legacy data.
+     */
+    suspend fun getSavedQueueTrackIds(): List<Long>? {
+        val stored = context.dataStore.data.first()
+        if (stored.contains(KEY_QUEUE_TRACK_IDS)) {
+            val raw = stored[KEY_QUEUE_TRACK_IDS].orEmpty()
+            return if (raw.isBlank()) emptyList() else raw.split(",").mapNotNull { it.trim().toLongOrNull() }
         }
-        val customRaw = prefs.getString(KEY_CACHED_CUSTOM_ALL_TRACKS_ORDER, null) ?: ""
-        return if (customRaw.isBlank()) emptyList() else customRaw.split(",").mapNotNull { it.trim().toLongOrNull() }
+
+        val prefs = context.getSharedPreferences(PREFS_CACHE_NAME, Context.MODE_PRIVATE)
+        if (!prefs.contains(KEY_CACHED_QUEUE_TRACK_IDS)) return null
+        val raw = prefs.getString(KEY_CACHED_QUEUE_TRACK_IDS, "").orEmpty()
+        return if (raw.isBlank()) emptyList() else raw.split(",").mapNotNull { it.trim().toLongOrNull() }
     }
 
     fun getInitialFavoritesOrder(): List<Long> {
@@ -249,6 +253,31 @@ class SettingsDataStore(private val context: Context) {
         return prefs.getLong(KEY_CACHED_LAST_POSITION, 0L)
     }
 
+    /**
+     * DataStore-first variants for restore. The SharedPreferences cache is written with
+     * apply() (asynchronous disk flush), so after a process kill it can lag behind the
+     * DataStore values that were already committed; preferring it restored the previous
+     * track/position one save behind. Restore paths are suspending already, so they can
+     * read the durable store and only fall back to the cache for legacy installs.
+     */
+    suspend fun getSavedLastTrackId(): Long {
+        val stored = context.dataStore.data.first()
+        if (stored.contains(KEY_LAST_TRACK_ID)) return stored[KEY_LAST_TRACK_ID] ?: -1L
+        return getInitialLastTrackId()
+    }
+
+    suspend fun getSavedLastPosition(): Long {
+        val stored = context.dataStore.data.first()
+        if (stored.contains(KEY_LAST_POSITION)) return stored[KEY_LAST_POSITION] ?: 0L
+        return getInitialLastPosition()
+    }
+
+    suspend fun getSavedLastQueueIndex(): Int {
+        val stored = context.dataStore.data.first()
+        if (stored.contains(KEY_LAST_QUEUE_INDEX)) return stored[KEY_LAST_QUEUE_INDEX] ?: -1
+        return getInitialLastQueueIndex()
+    }
+
     val customAllTracksOrderFlow: Flow<List<Long>> = context.dataStore.data.map { preferences ->
         val raw = preferences[KEY_CUSTOM_ALL_TRACKS_ORDER] ?: ""
         if (raw.isBlank()) {
@@ -261,18 +290,21 @@ class SettingsDataStore(private val context: Context) {
         emit(initial)
     }
 
+    /**
+     * Persists only the library's manual order. It must not touch the queue keys: this is
+     * called whenever the user reorders the library, and overwriting the saved queue here
+     * replaced the playback queue with the whole library the next time the app started.
+     */
     suspend fun saveCustomAllTracksOrder(trackIds: List<Long>) {
         val str = trackIds.joinToString(",")
         try {
             context.getSharedPreferences(PREFS_CACHE_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putString(KEY_CACHED_CUSTOM_ALL_TRACKS_ORDER, str)
-                .putString(KEY_CACHED_QUEUE_TRACK_IDS, str)
                 .apply()
         } catch (_: Exception) {}
         context.dataStore.edit { preferences ->
             preferences[KEY_CUSTOM_ALL_TRACKS_ORDER] = str
-            preferences[KEY_QUEUE_TRACK_IDS] = str
         }
     }
 
@@ -308,10 +340,23 @@ class SettingsDataStore(private val context: Context) {
         preferences[KEY_AUTO_ROTATE] ?: true
     }
 
+    val expandedPlayerSkinFlow: Flow<ExpandedPlayerSkin> = context.dataStore.data.map { preferences ->
+        val storedSkin = preferences[KEY_EXPANDED_PLAYER_SKIN]
+        if (storedSkin != null) {
+            runCatching { ExpandedPlayerSkin.valueOf(storedSkin) }.getOrDefault(ExpandedPlayerSkin.CLASSIC)
+        } else if (preferences[KEY_LIQUID_GLASS_PLAYER_ENABLED] == true) {
+            ExpandedPlayerSkin.LIQUID_GLASS
+        } else {
+            ExpandedPlayerSkin.CLASSIC
+        }
+    }
+
     val miniPlayerBgModeFlow: Flow<MiniPlayerBgMode> = context.dataStore.data.map { preferences ->
         val name = preferences[KEY_MINI_PLAYER_BG_MODE] ?: MiniPlayerBgMode.ALBUM_ART.name
         try {
-            MiniPlayerBgMode.valueOf(name)
+            MiniPlayerBgMode.valueOf(name).let { mode ->
+                if (mode == MiniPlayerBgMode.SYSTEM) MiniPlayerBgMode.ALBUM_ART else mode
+            }
         } catch (_: Exception) {
             MiniPlayerBgMode.ALBUM_ART
         }
@@ -508,6 +553,11 @@ class SettingsDataStore(private val context: Context) {
         }
     }
 
+    /**
+     * Saves the playback session only. The queue and the library's manual order are separate
+     * lists: writing the queue into the custom-order keys here meant that simply listening to
+     * music replaced the user's hand-arranged library order (this runs on every track change).
+     */
     suspend fun savePlaybackState(
         trackId: Long,
         position: Long,
@@ -519,9 +569,7 @@ class SettingsDataStore(private val context: Context) {
             editor.putLong(KEY_CACHED_LAST_TRACK_ID, trackId)
             editor.putLong(KEY_CACHED_LAST_POSITION, position)
             if (queueIds != null) {
-                val qStr = queueIds.joinToString(",")
-                editor.putString(KEY_CACHED_QUEUE_TRACK_IDS, qStr)
-                editor.putString(KEY_CACHED_CUSTOM_ALL_TRACKS_ORDER, qStr)
+                editor.putString(KEY_CACHED_QUEUE_TRACK_IDS, queueIds.joinToString(","))
             }
             if (queueIndex != null) {
                 editor.putInt(KEY_CACHED_LAST_QUEUE_INDEX, queueIndex)
@@ -534,9 +582,7 @@ class SettingsDataStore(private val context: Context) {
             preferences[KEY_LAST_TRACK_ID] = trackId
             preferences[KEY_LAST_POSITION] = position
             if (queueIds != null) {
-                val qStr = queueIds.joinToString(",")
-                preferences[KEY_QUEUE_TRACK_IDS] = qStr
-                preferences[KEY_CUSTOM_ALL_TRACKS_ORDER] = qStr
+                preferences[KEY_QUEUE_TRACK_IDS] = queueIds.joinToString(",")
             }
             if (queueIndex != null) {
                 preferences[KEY_LAST_QUEUE_INDEX] = queueIndex
@@ -550,13 +596,11 @@ class SettingsDataStore(private val context: Context) {
             context.getSharedPreferences(PREFS_CACHE_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putString(KEY_CACHED_QUEUE_TRACK_IDS, qStr)
-                .putString(KEY_CACHED_CUSTOM_ALL_TRACKS_ORDER, qStr)
                 .putInt(KEY_CACHED_LAST_QUEUE_INDEX, queueIndex)
                 .apply()
         } catch (_: Exception) {}
         context.dataStore.edit { preferences ->
             preferences[KEY_QUEUE_TRACK_IDS] = qStr
-            preferences[KEY_CUSTOM_ALL_TRACKS_ORDER] = qStr
             preferences[KEY_LAST_QUEUE_INDEX] = queueIndex
         }
     }
@@ -659,7 +703,8 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setMiniPlayerBgMode(mode: MiniPlayerBgMode) {
         context.dataStore.edit { preferences ->
-            preferences[KEY_MINI_PLAYER_BG_MODE] = mode.name
+            val supportedMode = if (mode == MiniPlayerBgMode.SYSTEM) MiniPlayerBgMode.ALBUM_ART else mode
+            preferences[KEY_MINI_PLAYER_BG_MODE] = supportedMode.name
         }
     }
 
@@ -672,6 +717,13 @@ class SettingsDataStore(private val context: Context) {
     suspend fun setAutoRotate(enabled: Boolean) {
         context.dataStore.edit { preferences ->
             preferences[KEY_AUTO_ROTATE] = enabled
+        }
+    }
+
+    suspend fun setExpandedPlayerSkin(skin: ExpandedPlayerSkin) {
+        context.dataStore.edit { preferences ->
+            preferences[KEY_EXPANDED_PLAYER_SKIN] = skin.name
+            preferences[KEY_LIQUID_GLASS_PLAYER_ENABLED] = skin == ExpandedPlayerSkin.LIQUID_GLASS
         }
     }
 
@@ -693,7 +745,18 @@ class SettingsDataStore(private val context: Context) {
         }
     }
 
+    /**
+     * Clears both stores. The SharedPreferences cache feeds the synchronous startup reads and
+     * the fallbacks in themeModeFlow/accentColorFlow, so clearing DataStore alone let the old
+     * theme, accent, queue and sort order survive a "reset settings".
+     */
     suspend fun resetSettings() {
+        try {
+            context.getSharedPreferences(PREFS_CACHE_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .clear()
+                .apply()
+        } catch (_: Exception) {}
         context.dataStore.edit { preferences ->
             preferences.clear()
         }

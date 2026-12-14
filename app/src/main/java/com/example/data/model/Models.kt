@@ -98,6 +98,12 @@ enum class ThemeMode(val displayName: String) {
     SYSTEM("Системная")
 }
 
+enum class ExpandedPlayerSkin(val displayName: String) {
+    LIQUID_GLASS("Liquid Glass"),
+    CASSETTE("Кассетный плеер"),
+    CLASSIC("Стандартный")
+}
+
 enum class RepeatMode {
     OFF,
     ALL,

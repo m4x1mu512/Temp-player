@@ -10,6 +10,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.draw.shadow
 import com.example.data.model.AccentColor
+import com.example.data.model.ExpandedPlayerSkin
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Brightness4
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.FolderOpen
@@ -60,10 +62,15 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
+import com.example.BuildConfig
+import com.example.TrackMoveLogger
+import com.example.service.PlaybackDiagnostics
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -79,6 +86,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.CrashLogger
 import com.example.data.model.MiniPlayerBgMode
@@ -87,6 +95,9 @@ import com.example.ui.components.EqualizerDialog
 import com.example.ui.components.MiniPlayer
 import com.example.ui.components.SleepTimerDialog
 import com.example.ui.viewmodel.MainViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 @Composable
@@ -110,6 +121,7 @@ fun SettingsScreen(
     val miniPlayerBgMode by viewModel.miniPlayerBgMode.collectAsStateWithLifecycle()
     val miniPlayerCustomColor by viewModel.miniPlayerCustomColor.collectAsStateWithLifecycle()
     val autoRotate by viewModel.autoRotate.collectAsStateWithLifecycle()
+    val expandedPlayerSkin by viewModel.expandedPlayerSkin.collectAsStateWithLifecycle()
     val replayGainEnabled by viewModel.replayGainEnabled.collectAsStateWithLifecycle()
     val crossfadeEnabled by viewModel.crossfadeEnabled.collectAsStateWithLifecycle()
     val crossfadeDuration by viewModel.crossfadeDurationSeconds.collectAsStateWithLifecycle()
@@ -123,21 +135,84 @@ fun SettingsScreen(
     // whole settings screen recomposed while music played. Equalizer bands and the sleep
     // timer countdown are read inside their dialogs instead.
 
+    var selectedCategory by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = selectedCategory != null) {
+        selectedCategory = null
+    }
     var showEqualizerDialog by remember { mutableStateOf(false) }
     var showSleepTimerDialog by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    // The file size was read straight from disk during composition, so the subtitle kept
+    // showing the old size after the log was cleared. It is state now and refreshed on clear.
+    var movementLogSizeKb by remember { mutableStateOf(TrackMoveLogger.sizeBytes(context) / 1024L) }
     val folderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri: Uri? ->
         if (uri != null) {
-            try {
+            // Without a persisted grant the access to the folder dies with the process.
+            // Storing the uri anyway produced a folder that silently stopped being scanned
+            // after a restart, so the folder is only added when the grant was really taken.
+            val permissionTaken = try {
                 context.contentResolver.takePersistableUriPermission(
                     uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
-            } catch (_: Exception) { }
-            viewModel.addMusicFolder(uri.toString())
+                true
+            } catch (_: Exception) {
+                false
+            }
+            if (permissionTaken) {
+                viewModel.addMusicFolder(uri.toString())
+            } else {
+                Toast.makeText(
+                    context,
+                    "Не удалось закрепить доступ к папке — папка не добавлена",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    val exportScope = rememberCoroutineScope()
+    val movementLogExporter = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            // The log file can grow to 1.5 MB: reading and writing it must not happen on
+            // the UI thread, it would stall the frame and can trigger an ANR.
+            exportScope.launch(Dispatchers.IO) {
+                val exported = TrackMoveLogger.exportTo(context, uri)
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(
+                        context,
+                        if (exported) "Логи перемещения сохранены" else "Не удалось сохранить логи",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
+    val playbackDiagnosticsExporter = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            exportScope.launch(Dispatchers.IO) {
+                val exported = runCatching {
+                    context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
+                        it.write(PlaybackDiagnostics.read())
+                    } ?: error("Не удалось открыть файл")
+                }.isSuccess
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(
+                        context,
+                        if (exported) "Журнал воспроизведения сохранён" else "Не удалось сохранить журнал",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
         }
     }
 
@@ -149,14 +224,14 @@ fun SettingsScreen(
             CenterAlignedTopAppBar(
                 title = {
                     Text(
-                        text = "Настройки",
+                        text = selectedCategory?.let { category -> when (category) { "appearance" -> "Внешний вид"; "playback" -> "Воспроизведение"; "library" -> "Медиатека"; "audio" -> "Аудио"; "maintenance" -> "Обслуживание и диагностика"; else -> "О приложении" } } ?: "Настройки",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                 },
                 navigationIcon = {
                     IconButton(
-                        onClick = onNavigateBack,
+                        onClick = { if (selectedCategory != null) selectedCategory = null else onNavigateBack() },
                         modifier = Modifier.testTag("settings_back_button")
                     ) {
                         Icon(
@@ -178,6 +253,16 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp)
                 .verticalScroll(rememberScrollState())
         ) {
+            if (selectedCategory == null) {
+                SettingsCategoryItem(Icons.Default.Palette, "Внешний вид", "Тема, цвета, фон плеера и визуализатор", "settings_category_appearance") { selectedCategory = "appearance" }
+                SettingsCategoryItem(Icons.Default.Tune, "Воспроизведение", "Автоповорот, Crossfade и таймер сна", "settings_category_playback") { selectedCategory = "playback" }
+                SettingsCategoryItem(Icons.Default.FolderOpen, "Медиатека", "Папки с музыкой и сканирование", "settings_category_library") { selectedCategory = "library" }
+                SettingsCategoryItem(Icons.Default.GraphicEq, "Аудио", "Эквалайзер, эффекты и нормализация громкости", "settings_category_audio") { selectedCategory = "audio" }
+                SettingsCategoryItem(Icons.Default.BugReport, "Обслуживание и диагностика", "Сброс настроек и файлы журналов", "settings_category_maintenance") { selectedCategory = "maintenance" }
+                SettingsCategoryItem(Icons.Default.Info, "О приложении", "Версия и сведения о плеере", "settings_category_about") { selectedCategory = "about" }
+                Spacer(modifier = Modifier.height(24.dp))
+            } else {
+            if (selectedCategory == "appearance") {
             // Theme Section
             SettingsSectionHeader(title = "Оформление", icon = Icons.Default.Palette)
 
@@ -300,7 +385,11 @@ fun SettingsScreen(
                                         )
                                         .border(
                                             width = if (isSelected) 2.5.dp else 1.dp,
-                                            color = if (isSelected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                                            color = when {
+                                                isSelected -> MaterialTheme.colorScheme.onSurface
+                                                accent == AccentColor.WHITE -> Color(0x22888888)
+                                                else -> Color.Transparent
+                                            },
                                             shape = CircleShape
                                         )
                                         .clip(CircleShape)
@@ -311,7 +400,11 @@ fun SettingsScreen(
                                         Icon(
                                             imageVector = Icons.Default.Check,
                                             contentDescription = "Выбрано",
-                                            tint = if (accent == AccentColor.CYBER_YELLOW || accent == AccentColor.MATRIX_GREEN) Color.Black else Color.White,
+                                            tint = when (accent) {
+                                                AccentColor.CYBER_YELLOW, AccentColor.MATRIX_GREEN, AccentColor.WHITE -> Color.Black
+                                                AccentColor.BLACK -> Color.White
+                                                else -> Color.White
+                                            },
                                             modifier = Modifier.size(22.dp)
                                         )
                                     }
@@ -381,7 +474,7 @@ fun SettingsScreen(
                             selected = miniPlayerBgMode == MiniPlayerBgMode.LIGHT,
                             onClick = {
                                 viewModel.setMiniPlayerBgMode(MiniPlayerBgMode.LIGHT)
-                                viewModel.setMiniPlayerCustomColor(0xFFFFFFFFL)
+                                viewModel.setMiniPlayerCustomColor(0L)
                             },
                             label = { Text("Светлый") },
                             leadingIcon = {
@@ -410,7 +503,7 @@ fun SettingsScreen(
                             selected = miniPlayerBgMode == MiniPlayerBgMode.DARK,
                             onClick = {
                                 viewModel.setMiniPlayerBgMode(MiniPlayerBgMode.DARK)
-                                viewModel.setMiniPlayerCustomColor(0xFF17171AL)
+                                viewModel.setMiniPlayerCustomColor(0L)
                             },
                             label = { Text("Тёмный") },
                             leadingIcon = {
@@ -425,17 +518,6 @@ fun SettingsScreen(
                                 selectedContainerColor = MaterialTheme.colorScheme.primary,
                                 selectedLabelColor = if (yellowAccentOnLightTheme) Color.White else MaterialTheme.colorScheme.onPrimary,
                                 selectedLeadingIconColor = if (yellowAccentOnLightTheme) Color.White else MaterialTheme.colorScheme.onPrimary
-                            )
-                        )
-
-                        FilterChip(
-                            selected = miniPlayerBgMode == MiniPlayerBgMode.SYSTEM,
-                            onClick = { viewModel.setMiniPlayerBgMode(MiniPlayerBgMode.SYSTEM) },
-                            label = { Text("По умолчанию") },
-                            modifier = Modifier.testTag("mini_player_bg_system"),
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = if (yellowAccentOnLightTheme) Color.White else MaterialTheme.colorScheme.onPrimary
                             )
                         )
 
@@ -494,26 +576,36 @@ fun SettingsScreen(
 
                                 val swatches = when (miniPlayerBgMode) {
                                     MiniPlayerBgMode.LIGHT -> listOf(
-                                        0xFFFFFFFFL to "Белоснежный",
-                                        0xFFF5F5F7L to "Холодный серый",
-                                        0xFFFAF6F0L to "Тёплый крем",
-                                        0xFFEBF4F6L to "Ледяной голубой",
-                                        0xFFEBF5EAL to "Мятная свежесть",
-                                        0xFFF4EDF8L to "Светлая лаванда"
+                                        0xFFF0F9D8L to "Лаймовый",
+                                        0xFFF0E2FFL to "Фиолетовый",
+                                        0xFFFFF5C2L to "Жёлтый",
+                                        0xFFFFDADAL to "Красный",
+                                        0xFFFFE0EFL to "Розовый",
+                                        0xFFD9FFE7L to "Зелёный",
+                                        0xFFFFE5D1L to "Оранжевый",
+                                        0xFFD9F5FCL to "Синий",
+                                        0xFFE6E6E6L to "Чёрный",
+                                        0xFFFFFFFFL to "Белый"
                                     )
                                     MiniPlayerBgMode.DARK -> listOf(
-                                        0xFF17171AL to "Глубокий оникс",
-                                        0xFF1F2026L to "Графитовый",
-                                        0xFF141D2CL to "Ночной синий",
-                                        0xFF0E221BL to "Тёмный изумруд",
-                                        0xFF27131BL to "Винный бордо",
-                                        0xFF20132DL to "Тёмный аметист"
+                                        0xFF52652AL to "Лаймовый",
+                                        0xFF563A70L to "Фиолетовый",
+                                        0xFF665500L to "Жёлтый",
+                                        0xFF701818L to "Красный",
+                                        0xFF70103BL to "Розовый",
+                                        0xFF07552AL to "Зелёный",
+                                        0xFF703000L to "Оранжевый",
+                                        0xFF06465AL to "Синий",
+                                        0xFF242424L to "Чёрный",
+                                        0xFF555555L to "Белый"
                                     )
                                     else -> emptyList()
                                 }
 
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -557,31 +649,7 @@ fun SettingsScreen(
                                 }
                             }
                         }
-                        MiniPlayerBgMode.SYSTEM -> {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Tune,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Text(
-                                        text = "Мини-плеер использует стандартную цветовую гамму системной темы приложения",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
+                        MiniPlayerBgMode.SYSTEM -> Unit // Legacy value; normalized by SettingsDataStore.
                         MiniPlayerBgMode.CUSTOM -> Unit
                     }
                 }
@@ -589,6 +657,52 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
+            // Expanded-player skin selector. The classic option preserves the previous
+            // non-Liquid-Glass layout for existing users.
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+                    .testTag("settings_expanded_player_skin_card")
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Стиль развернутого плеера",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Выбери оформление полноэкранного плеера",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        ExpandedPlayerSkin.values().forEach { skin ->
+                            FilterChip(
+                                selected = expandedPlayerSkin == skin,
+                                onClick = { viewModel.setExpandedPlayerSkin(skin) },
+                                label = { Text(skin.displayName) },
+                                modifier = Modifier.testTag("expanded_player_skin_${skin.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            }
+
+            if (selectedCategory == "playback") {
             // Screen Auto-Rotate Card
             Card(
                 shape = RoundedCornerShape(20.dp),
@@ -629,6 +743,9 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
+            }
+
+            if (selectedCategory == "appearance") {
             // Visualizer Section
             SettingsSectionHeader(title = "Визуализатор звука", icon = Icons.Default.GraphicEq)
 
@@ -718,9 +835,11 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Audio & Playback Section
-            SettingsSectionHeader(title = "Звук и воспроизведение", icon = Icons.Default.Tune)
+            }
 
+            // Audio and playback options are shown in their own categories.
+
+            if (selectedCategory == "audio") {
             Card(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -757,7 +876,10 @@ fun SettingsScreen(
                     )
                 }
             }
+            }
 
+
+            if (selectedCategory == "playback") {
             Card(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -831,6 +953,8 @@ fun SettingsScreen(
                     }
                 }
             }
+            }
+
 
             Card(
                 shape = RoundedCornerShape(20.dp),
@@ -841,6 +965,7 @@ fun SettingsScreen(
                     .padding(vertical = 4.dp)
             ) {
                 Column {
+                    if (selectedCategory == "audio") {
                     SettingsActionItem(
                         icon = Icons.Default.Tune,
                         title = "Эквалайзер и аудиоэффекты",
@@ -848,7 +973,9 @@ fun SettingsScreen(
                         onClick = { showEqualizerDialog = true },
                         testTag = "settings_open_equalizer"
                     )
+                    }
 
+                    if (selectedCategory == "playback") {
                     SettingsActionItem(
                         icon = Icons.Default.Bedtime,
                         title = "Таймер сна",
@@ -858,11 +985,13 @@ fun SettingsScreen(
                         onClick = { showSleepTimerDialog = true },
                         testTag = "settings_open_sleep_timer"
                     )
+                    }
                 }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
+            if (selectedCategory == "library") {
             // Library Section
             SettingsSectionHeader(title = "Медиатека", icon = Icons.Default.Refresh)
 
@@ -918,18 +1047,15 @@ fun SettingsScreen(
                         testTag = "settings_rescan_library"
                     )
 
-                    SettingsActionItem(
-                        icon = Icons.Default.RestartAlt,
-                        title = "Сбросить настройки",
-                        subtitle = "Восстановить настройки по умолчанию",
-                        onClick = { showResetDialog = true },
-                        testTag = "settings_reset_button"
-                    )
+
                 }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
+            }
+
+            if (selectedCategory == "maintenance") {
             // Diagnostics and Logs Section
             SettingsSectionHeader(title = "Диагностика и отчёты", icon = Icons.Default.BugReport)
 
@@ -949,11 +1075,64 @@ fun SettingsScreen(
                         onClick = { CrashLogger.exportLogs(context) },
                         testTag = "settings_export_logs_button"
                     )
+                    SettingsActionItem(
+                        icon = Icons.Default.Description,
+                        title = "Выгрузить журнал фонового воспроизведения",
+                        subtitle = "Состояние MediaSession, уведомления и foreground-сервиса",
+                        onClick = { playbackDiagnosticsExporter.launch("playback_diag.txt") },
+                        testTag = "settings_export_playback_diagnostics"
+                    )
+                    SettingsActionItem(
+                        icon = Icons.Default.RestartAlt,
+                        title = "Сбросить настройки",
+                        subtitle = "Восстановить настройки по умолчанию",
+                        onClick = { showResetDialog = true },
+                        testTag = "settings_reset_button"
+                    )
                 }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
+            // Track movement diagnostics
+            SettingsSectionHeader(title = "Логи перемещения", icon = Icons.Default.BugReport)
+
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+                    .testTag("settings_track_movement_logs_card")
+            ) {
+                Column {
+                    SettingsActionItem(
+                        icon = Icons.Default.Description,
+                        title = "Скачать логи перемещения",
+                        subtitle = "Сохранить track_movement_logs.txt для диагностики подсветки и перестановки треков",
+                        onClick = { movementLogExporter.launch("track_movement_logs.txt") },
+                        testTag = "settings_export_track_movement_logs"
+                    )
+                    SettingsActionItem(
+                        icon = Icons.Default.Delete,
+                        title = "Очистить логи перемещения",
+                        subtitle = "Размер текущего файла: ${movementLogSizeKb} КБ",
+                        onClick = {
+                            TrackMoveLogger.clear(context)
+                            movementLogSizeKb = TrackMoveLogger.sizeBytes(context) / 1024L
+                            Toast.makeText(context, "Логи перемещения очищены", Toast.LENGTH_SHORT).show()
+                        },
+                        testTag = "settings_clear_track_movement_logs"
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            }
+
+            if (selectedCategory == "about") {
             // About App Section
             SettingsSectionHeader(title = "О приложении", icon = Icons.Default.Info)
 
@@ -974,7 +1153,7 @@ fun SettingsScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Версия 1.0.0",
+                        text = "Версия ${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -987,7 +1166,10 @@ fun SettingsScreen(
                 }
             }
 
+            }
+
             Spacer(modifier = Modifier.height(32.dp))
+            }
         }
     }
 
@@ -1038,6 +1220,18 @@ fun SettingsScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun SettingsCategoryItem(icon: ImageVector, title: String, subtitle: String, testTag: String, onClick: () -> Unit) {
+    Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp).clickable(onClick = onClick).testTag(testTag)) {
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(modifier = Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) { Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold); Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            Icon(Icons.Default.ChevronRight, contentDescription = "Открыть", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 

@@ -55,6 +55,42 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.DataInputStream
+import java.util.ArrayDeque
+
+/**
+ * Matches every queue occurrence to its stable entry id.
+ *
+ * The fast path (same media ids in the same order) is allocation free; a full rebuild only
+ * happens when the queue identity really changed. Occurrences of the same media id keep
+ * their own id, so a queue may contain the same track twice.
+ */
+internal fun computeQueueEntryIds(
+    previousTracks: List<Track>,
+    previousIds: List<Long>,
+    tracks: List<Track>,
+    nextEntryId: () -> Long
+): List<Long> {
+    if (previousIds.size == previousTracks.size && previousTracks.size == tracks.size &&
+        previousTracks.indices.all { previousTracks[it].id == tracks[it].id }
+    ) {
+        return previousIds
+    }
+    val idsByMediaId = HashMap<Long, ArrayDeque<Long>>()
+    previousTracks.forEachIndexed { index, track ->
+        val entryId = previousIds.getOrNull(index) ?: nextEntryId()
+        idsByMediaId.getOrPut(track.id) { ArrayDeque() }.addLast(entryId)
+    }
+    return tracks.map { track ->
+        idsByMediaId[track.id]?.pollFirst() ?: nextEntryId()
+    }
+}
+
+data class PlaybackQueueState(
+    val tracks: List<Track> = emptyList(),
+    val currentIndex: Int = -1,
+    val entryIds: List<Long> = emptyList()
+)
 
 @OptIn(UnstableApi::class)
 class PlaybackManager private constructor(private val context: Context) {
@@ -79,14 +115,23 @@ class PlaybackManager private constructor(private val context: Context) {
         get() = activePlayer
 
     var onActivePlayerChanged: ((ExoPlayer) -> Unit)? = null
-    var onRequestAudioFocus: (() -> Unit)? = null
+
+    /**
+     * Requests system audio focus and returns whether it was granted. A delayed request
+     * keeps playback pending (the service resumes on AUDIOFOCUS_GAIN); a denied one must
+     * not start playback over another app.
+     */
+    var onRequestAudioFocus: (() -> Boolean)? = null
+    var onUserPlaybackPauseRequested: (() -> Unit)? = null
+    var onUserPlaybackStartRequested: (() -> Unit)? = null
 
     val visualizerController = AudioVisualizerController(serviceScope).apply {
         frameDelayMs = com.example.ui.util.DevicePerformanceHelper.getVisualizerDelayMs(context)
     }
     val equalizerController = EqualizerController()
-    val replayGainController = ReplayGainController(context)
-    val crossfadeController = CrossfadeController(serviceScope)
+    val volumeCoordinator = PlayerVolumeCoordinator()
+    val replayGainController = ReplayGainController(context, volumeCoordinator)
+    val crossfadeController = CrossfadeController(serviceScope, volumeCoordinator)
 
     fun createPlayerAudioProcessors(): Array<androidx.media3.common.audio.AudioProcessor> {
         val eq = com.example.service.audio.RhythmEqualizerProcessor().apply {
@@ -147,11 +192,42 @@ class PlaybackManager private constructor(private val context: Context) {
         shuffleIndices = indices
     }
 
+    private val _queueState = MutableStateFlow(PlaybackQueueState())
+    private var nextQueueEntryId: Long = 1L
+    val queueState: StateFlow<PlaybackQueueState> = _queueState.asStateFlow()
     private val _queue = MutableStateFlow<List<Track>>(emptyList())
     val queue: StateFlow<List<Track>> = _queue.asStateFlow()
-
     private val _queueIndex = MutableStateFlow(-1)
     val queueIndex: StateFlow<Int> = _queueIndex.asStateFlow()
+
+    /**
+     * Stable identity for every occurrence in the queue.
+     *
+     * Entry ids are matched by media id, not by the whole Track object: editing a track's
+     * metadata replaces the object but must not change the row's identity, otherwise a
+     * pending "remove this row" action would silently target nothing.
+     */
+    private fun reconcileQueueEntryIds(tracks: List<Track>): List<Long> {
+        val previous = _queueState.value
+        return computeQueueEntryIds(
+            previousTracks = previous.tracks,
+            previousIds = previous.entryIds,
+            tracks = tracks,
+            nextEntryId = { nextQueueEntryId++ }
+        )
+    }
+
+    private fun publishQueue(tracks: List<Track>, index: Int, entryIds: List<Long>? = null) {
+        val stableIds = entryIds?.takeIf { it.size == tracks.size } ?: reconcileQueueEntryIds(tracks)
+        val snapshot = PlaybackQueueState(
+            tracks = tracks.toList(),
+            currentIndex = index.takeIf { it in tracks.indices } ?: -1,
+            entryIds = stableIds.toList()
+        )
+        _queueState.value = snapshot
+        _queue.value = snapshot.tracks
+        _queueIndex.value = snapshot.currentIndex
+    }
 
     private val _sleepTimerRemainingMillis = MutableStateFlow<Long?>(null)
     val sleepTimerRemainingMillis: StateFlow<Long?> = _sleepTimerRemainingMillis.asStateFlow()
@@ -229,6 +305,14 @@ class PlaybackManager private constructor(private val context: Context) {
     private var sleepTimerJob: Job? = null
     private var currentAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
 
+    /**
+     * Time of the last user seek. While scrubbing (especially with the cassette skin,
+     * which seeks on every drag event) the position tracker must not interpret a pass
+     * through the last crossfade window as "track is ending": the track would switch
+     * in the middle of the user's drag.
+     */
+    private var lastSeekAtElapsedMs: Long = 0L
+
     init {
         // Called from the visualizer thread 30-50 times per second. Hopping to the main
         // thread for every sample frame was pure scheduler churn; the controller is
@@ -245,16 +329,11 @@ class PlaybackManager private constructor(private val context: Context) {
             serviceScope.launch {
                 try {
                     val currentSpecs = _trackAudioSpecs.value
-            val bitDepth = when (encoding) {
-                C.ENCODING_PCM_24BIT -> 24
-                C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> 32
-                else -> 16
-            }
+            // Visualizer encoding describes decoded PCM, not the source file.
             if (currentSpecs != null) {
                 _trackAudioSpecs.value = currentSpecs.copy(
                     sampleRateHz = if (sampleRate > 0) sampleRate else currentSpecs.sampleRateHz,
-                    channelCount = if (channels > 0) channels else currentSpecs.channelCount,
-                    bitDepth = if (bitDepth > 0) bitDepth else currentSpecs.bitDepth
+                    channelCount = if (channels > 0) channels else currentSpecs.channelCount
                 )
             }
         } catch (t: Throwable) {
@@ -316,14 +395,18 @@ class PlaybackManager private constructor(private val context: Context) {
         }
     }
 
-    private data class PendingPlay(val track: Track, val startPaused: Boolean)
+    private data class PendingPlay(val track: Track, val startPaused: Boolean, val positionMs: Long)
     private var pendingPlayTrack: PendingPlay? = null
 
     private fun createPlayerListener(isPlayerA: Boolean) = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             val isThisPlayerActive = (isPlayerA && activePlayerIndex == 0) || (!isPlayerA && activePlayerIndex == 1)
             if (isThisPlayerActive) {
-                _isPlaying.value = isPlaying
+                val player = if (isPlayerA) playerA else playerB
+                // Keep the UI in the playing state while a seek temporarily moves
+                // ExoPlayer into BUFFERING. playWhenReady reflects the user's intent;
+                // isPlaying remains the actual state used by the visualizer/tracker.
+                _isPlaying.value = isPlaying || player?.playWhenReady == true
                 visualizerController.onPlaybackStateChanged(isPlaying)
                 if (isPlaying) {
                     startPositionTracking()
@@ -338,6 +421,8 @@ class PlaybackManager private constructor(private val context: Context) {
         override fun onPlaybackStateChanged(playbackState: Int) {
             val isThisPlayerActive = (isPlayerA && activePlayerIndex == 0) || (!isPlayerA && activePlayerIndex == 1)
             val player = if (isPlayerA) playerA else playerB
+            Log.d("TempPlayer", "Player state: ${playbackState} (active=$isThisPlayerActive)")
+            PlaybackDiagnostics.log("player state: ${playbackState} active=$isThisPlayerActive")
 
             if (isThisPlayerActive && player != null) {
                 when (playbackState) {
@@ -426,6 +511,11 @@ class PlaybackManager private constructor(private val context: Context) {
 
         override fun onPlayerError(error: PlaybackException) {
             val isThisPlayerActive = (isPlayerA && activePlayerIndex == 0) || (!isPlayerA && activePlayerIndex == 1)
+            // The error used to be swallowed: only the UI message was set. A decoding or
+            // audio-sink failure is one of the ways the session can end up idle, and it must
+            // be visible in the exported logs.
+            Log.e("TempPlayer", "Playback error (code=${error.errorCode}): ${error.localizedMessage}", error)
+            PlaybackDiagnostics.log("playback error code=${error.errorCode}: ${error.localizedMessage}")
             if (isThisPlayerActive) {
                 _errorMessage.value = "Не удалось воспроизвести файл: ${error.localizedMessage ?: "ошибка декодирования"}"
                 _isPlaying.value = false
@@ -459,6 +549,8 @@ class PlaybackManager private constructor(private val context: Context) {
         player1.addListener(playerAListener)
         player2?.addListener(playerBListener)
 
+        volumeCoordinator.attach(player1)
+        player2?.let(volumeCoordinator::attach)
         replayGainController.attachPlayer(player1)
 
         visualizerController.ensureStarted()
@@ -477,13 +569,13 @@ class PlaybackManager private constructor(private val context: Context) {
         if (pending != null) {
             pendingPlayTrack = null
             executePlay(player1, pending.track, startPaused = pending.startPaused)
-            serviceScope.launch {
-                val lastPos = settingsDataStore.lastPositionFlow.first()
-                if (lastPos > 0) {
-                    player1.seekTo(lastPos)
-                    _playbackPosition.value = lastPos
-                }
+            // Carry the position together with the pending track. Reading a separately
+            // persisted "last position" here can apply the previous track's position if
+            // asynchronous DataStore writes have not caught up with the track change.
+            if (pending.positionMs > 0L) {
+                player1.seekTo(pending.positionMs)
             }
+            _playbackPosition.value = pending.positionMs
         } else if (player1.currentMediaItem == null && _currentTrack.value != null) {
             val track = _currentTrack.value!!
             executePlay(player1, track, startPaused = !_isPlaying.value)
@@ -517,6 +609,8 @@ class PlaybackManager private constructor(private val context: Context) {
         playerB?.removeListener(playerBListener)
         // Release both here: the second player may have been created lazily by this manager,
         // so PlaybackService's own player2 field can still be null when the service dies.
+        playerA?.let(volumeCoordinator::release)
+        playerB?.let(volumeCoordinator::release)
         try {
             playerA?.release()
         } catch (_: Exception) {}
@@ -535,7 +629,17 @@ class PlaybackManager private constructor(private val context: Context) {
         _isPlaying.value = false
     }
 
-    private fun createSecondaryPlayer(isPlayerB: Boolean): ExoPlayer {
+    /**
+     * The single place where an ExoPlayer is constructed. PlaybackService used to keep its own
+     * copy of this builder for player A while this class built player B, so any change (audio
+     * attributes, extractor flags, processor chain) had to be applied twice and the two
+     * instances could silently drift apart.
+     *
+     * Audio focus is never handled by the player itself: the service owns it so that the two
+     * crossfading players do not compete for it. Listeners are attached by the caller.
+     */
+    @OptIn(UnstableApi::class)
+    fun buildPlayer(): ExoPlayer {
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -558,25 +662,19 @@ class PlaybackManager private constructor(private val context: Context) {
 
         val mediaSourceFactory = DefaultMediaSourceFactory(context, createExtractorsFactory())
 
-        val player = ExoPlayer.Builder(context, renderersFactory)
+        return ExoPlayer.Builder(context, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
-            .setAudioAttributes(audioAttributes, false) // Note: false to not compete for audio focus
+            .setAudioAttributes(audioAttributes, false)
             .setHandleAudioBecomingNoisy(false)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
-        if (isPlayerB) {
-            player.addListener(playerBListener)
-        } else {
-            player.addListener(playerAListener)
-        }
-        return player
     }
 
     private fun getOrCreateSecondaryPlayer(): ExoPlayer {
         val existing = secondaryPlayer
         if (existing != null) return existing
         val isForPlayerB = (activePlayerIndex == 0)
-        val newPlayer = createSecondaryPlayer(isPlayerB = isForPlayerB)
+        val newPlayer = buildPlayer()
         // attachPlayers() normally wires the listener; a lazily created player must get it
         // here, otherwise its state changes and end-of-track would never be handled.
         if (isForPlayerB) {
@@ -586,6 +684,8 @@ class PlaybackManager private constructor(private val context: Context) {
             playerA = newPlayer
             newPlayer.addListener(playerAListener)
         }
+        volumeCoordinator.attach(newPlayer)
+        volumeCoordinator.setTransitionGain(newPlayer, equalizerTransitionGain)
         return newPlayer
     }
 
@@ -659,29 +759,14 @@ class PlaybackManager private constructor(private val context: Context) {
         try {
             crossfadeController.cancelCrossfade()
 
-            if (newQueue != null && newQueue.isNotEmpty()) {
-                _queue.value = newQueue
-                _queueIndex.value = if (startIndex >= 0) startIndex else newQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-                if (_isShuffle.value) {
-                    rebuildShuffleOrder(_queueIndex.value)
-                }
-            } else if (!_queue.value.any { it.id == track.id }) {
-                _queue.value = listOf(track)
-                _queueIndex.value = 0
-                if (_isShuffle.value) {
-                    rebuildShuffleOrder(0)
-                }
-            } else {
-                _queueIndex.value = _queue.value.indexOfFirst { it.id == track.id }
-                if (_isShuffle.value) {
-                    val pos = shuffleIndices.indexOf(_queueIndex.value)
-                    if (pos >= 0) {
-                        shufflePosition = pos
-                    } else {
-                        rebuildShuffleOrder(_queueIndex.value)
-                    }
-                }
+            val previousQueue = _queueState.value
+            val selectedQueue = if (!newQueue.isNullOrEmpty()) newQueue else if (previousQueue.tracks.any { it.id == track.id }) previousQueue.tracks else listOf(track)
+            val selectedIndex = when {
+                !newQueue.isNullOrEmpty() && startIndex in selectedQueue.indices && selectedQueue[startIndex].id == track.id -> startIndex
+                else -> selectedQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
             }
+            publishQueue(selectedQueue, selectedIndex)
+            if (_isShuffle.value) rebuildShuffleOrder(selectedIndex)
 
             _currentTrack.value = track
             _duration.value = if (track.duration > 0) track.duration else {
@@ -693,7 +778,7 @@ class PlaybackManager private constructor(private val context: Context) {
 
             val player = activePlayer
             if (player == null) {
-                pendingPlayTrack = PendingPlay(track, startPaused)
+                pendingPlayTrack = PendingPlay(track, startPaused, _playbackPosition.value)
                 saveCurrentState()
                 startServiceIfNeeded()
                 return
@@ -703,7 +788,9 @@ class PlaybackManager private constructor(private val context: Context) {
                 try {
                     sec.stop()
                     sec.clearMediaItems()
-                    sec.volume = 1f
+                    volumeCoordinator.setCrossfadeGain(sec, 1f)
+                    volumeCoordinator.setReplayGain(sec, 1f)
+                    volumeCoordinator.setTransitionGain(sec, 1f)
                 } catch (_: Exception) {}
             }
             executePlay(player, track, startPaused)
@@ -761,11 +848,20 @@ class PlaybackManager private constructor(private val context: Context) {
                 _isPlaying.value = false
                 visualizerController.onPlaybackStateChanged(false)
             } else {
-                onRequestAudioFocus?.invoke()
-                player.playWhenReady = true
-                player.play()
-                _isPlaying.value = true
-                visualizerController.onPlaybackStateChanged(true)
+                val focusGranted = onRequestAudioFocus?.invoke() ?: true
+                if (focusGranted) {
+                    setDucked(false)
+                    player.playWhenReady = true
+                    player.play()
+                    _isPlaying.value = true
+                    visualizerController.onPlaybackStateChanged(true)
+                } else {
+                    // Prepared but silent until focus is granted; the service resumes
+                    // via play() on AUDIOFOCUS_GAIN when the request was only delayed.
+                    player.playWhenReady = false
+                    _isPlaying.value = false
+                    visualizerController.onPlaybackStateChanged(false)
+                }
             }
             onActivePlayerChanged?.invoke(player)
         } catch (t: Throwable) {
@@ -800,12 +896,19 @@ class PlaybackManager private constructor(private val context: Context) {
 
     fun play() {
         Log.d("TempPlayer", "play")
-        onRequestAudioFocus?.invoke()
+        onUserPlaybackStartRequested?.invoke()
+        val focusGranted = onRequestAudioFocus?.invoke() ?: true
+        if (!focusGranted) {
+            // Focus is delayed (the service resumes on AUDIOFOCUS_GAIN) or denied:
+            // do not start playback over another app.
+            return
+        }
+        setDucked(false)
         val player = activePlayer
         val track = _currentTrack.value
         if (player == null) {
             if (track != null) {
-                pendingPlayTrack = PendingPlay(track, startPaused = false)
+                pendingPlayTrack = PendingPlay(track, startPaused = false, positionMs = _playbackPosition.value)
             }
             startServiceIfNeeded()
             return
@@ -835,7 +938,16 @@ class PlaybackManager private constructor(private val context: Context) {
     }
 
     fun pause() {
-        Log.d("TempPlayer", "pause")
+        onUserPlaybackPauseRequested?.invoke()
+        pauseForAudioFocus()
+    }
+
+    /**
+     * Pauses both crossfade players without treating a system audio-focus interruption as
+     * an explicit user pause. PlaybackService may resume after AUDIOFOCUS_GAIN when appropriate.
+     */
+    fun pauseForAudioFocus() {
+        Log.d("TempPlayer", "pauseForAudioFocus")
         crossfadeController.cancelCrossfade()
         activePlayer?.pause()
         secondaryPlayer?.pause()
@@ -845,12 +957,26 @@ class PlaybackManager private constructor(private val context: Context) {
         saveCurrentState()
     }
 
+    /**
+     * Ducks (or un-ducks) both players for a transient CAN_DUCK focus loss (e.g. a
+     * navigation prompt speaking over the music). The duck is a separate coordinator
+     * factor, so ReplayGain/crossfade/EQ gains survive it unchanged.
+     */
+    fun setDucked(ducked: Boolean) {
+        val gain = if (ducked) DUCK_GAIN else 1f
+        playerA?.let { volumeCoordinator.setDuckGain(it, gain) }
+        playerB?.let { volumeCoordinator.setDuckGain(it, gain) }
+    }
+
     fun stop() {
         Log.d("TempPlayer", "stop")
         crossfadeController.cancelCrossfade()
+        // The flag has to be cleared before the players are stopped: stopping raises the
+        // idle state, and the session must report that idle state so the notification
+        // disappears when the user stops the playback.
+        _isPlaying.value = false
         playerA?.stop()
         playerB?.stop()
-        _isPlaying.value = false
         visualizerController.onPlaybackStateChanged(false)
         stopPositionTracking()
         saveCurrentState()
@@ -858,6 +984,7 @@ class PlaybackManager private constructor(private val context: Context) {
 
     fun seekTo(positionMs: Long) {
         crossfadeController.cancelCrossfade()
+        lastSeekAtElapsedMs = SystemClock.elapsedRealtime()
         val player = activePlayer
         val trackDur = _currentTrack.value?.duration ?: 0L
         val playerDur = player?.duration?.takeIf { it > 0 } ?: 0L
@@ -965,7 +1092,7 @@ class PlaybackManager private constructor(private val context: Context) {
             val updatedQueue = q.map { track ->
                 if (track.id == updatedTrack.id) updatedTrack else track
             }
-            _queue.value = updatedQueue
+            publishQueue(updatedQueue, _queueIndex.value)
         }
     }
 
@@ -1016,8 +1143,9 @@ class PlaybackManager private constructor(private val context: Context) {
 
         val mediaItem = createMediaItem(nextTrack)
 
-        // Prepare incoming player silently for equal-power fade-in
-        incomingPlayer.volume = 0f
+        // Register the incoming player with the shared volume owner before fading it in.
+        volumeCoordinator.attach(incomingPlayer)
+        volumeCoordinator.setCrossfadeGain(incomingPlayer, 0f)
         incomingPlayer.setMediaItem(mediaItem)
         incomingPlayer.prepare()
         incomingPlayer.playWhenReady = true
@@ -1026,7 +1154,7 @@ class PlaybackManager private constructor(private val context: Context) {
         // Switch active index to incomingPlayer
         activePlayerIndex = if (activePlayerIndex == 0) 1 else 0
         _currentTrack.value = nextTrack
-        _queueIndex.value = nextIdx
+        publishQueue(_queue.value, nextIdx)
         if (_isShuffle.value && shuffleIndices.isNotEmpty()) {
             val pos = shuffleIndices.indexOf(nextIdx)
             if (pos >= 0) {
@@ -1088,112 +1216,131 @@ class PlaybackManager private constructor(private val context: Context) {
     }
 
     fun addTrackNext(track: Track) {
-        val queue = _queue.value.toMutableList()
-        val currentTrack = _currentTrack.value
-        val currentIndex = if (currentTrack != null) queue.indexOfFirst { it.id == currentTrack.id } else -1
-        val insertIndex = if (currentIndex >= 0) currentIndex + 1 else 0
-        queue.add(insertIndex.coerceIn(0, queue.size), track)
-        _queue.value = queue
-
-        if (currentTrack != null) {
-            _queueIndex.value = queue.indexOfFirst { it.id == currentTrack.id }.coerceAtLeast(0)
-        } else if (_queueIndex.value < 0) {
-            _queueIndex.value = -1
+        val old = _queueState.value
+        val updated = old.tracks.toMutableList()
+        val insertIndex = if (old.currentIndex in updated.indices) old.currentIndex + 1 else 0
+        updated.add(insertIndex, track)
+        val newCurrentIndex = when {
+            old.currentIndex !in old.tracks.indices -> -1
+            insertIndex <= old.currentIndex -> old.currentIndex + 1
+            else -> old.currentIndex
         }
-
-        if (_isShuffle.value) {
-            val currentQueueIndex = _queueIndex.value
-            val previousShuffleOrder = shuffleIndices.toMutableList()
-            val previousCurrentPosition = previousShuffleOrder.indexOf(currentQueueIndex)
-            val insertedQueueIndex = insertIndex.coerceIn(0, queue.lastIndex)
-            val adjustedOrder = previousShuffleOrder
-                .map { if (it >= insertedQueueIndex) it + 1 else it }
-                .filter { it in queue.indices }
-                .toMutableList()
-            adjustedOrder.remove(insertedQueueIndex)
-            val currentPosition = adjustedOrder.indexOf(currentQueueIndex)
-            if (currentQueueIndex in queue.indices) {
-                if (currentPosition >= 0) {
-                    adjustedOrder.add(currentPosition + 1, insertedQueueIndex)
-                    shufflePosition = currentPosition
-                } else {
-                    adjustedOrder.add(0, currentQueueIndex)
-                    adjustedOrder.add(1.coerceAtMost(adjustedOrder.size), insertedQueueIndex)
-                    shufflePosition = 0
-                }
-            } else {
-                adjustedOrder.add(0, insertedQueueIndex)
-                shufflePosition = -1
-            }
-            val remaining = queue.indices.filter { it !in adjustedOrder }
-            adjustedOrder.addAll(remaining.shuffled())
-            shuffleIndices = adjustedOrder
-        }
+        publishQueue(updated, newCurrentIndex)
+        if (_isShuffle.value) rebuildShuffleOrder(newCurrentIndex)
         saveCurrentState()
     }
 
-    fun removeTrackFromQueue(track: Track) {
-        val currentQueue = _queue.value
-        val removeIndex = currentQueue.indexOfFirst { it.id == track.id }
-        if (removeIndex < 0) return
+    /**
+     * Removes one queue occurrence by its stable entry id.
+     *
+     * The media id is a fallback: if the entry id is unknown (the row was already removed,
+     * or the queue was rebuilt between opening the menu and tapping delete) the occurrence
+     * with the same media id is removed instead of doing nothing at all.
+     */
+    fun removeTrackFromQueueEntry(entryId: Long, trackId: Long) {
+        val state = _queueState.value
+        val index = state.entryIds.indexOf(entryId).takeIf { it >= 0 }
+            ?: state.tracks.indexOfFirst { it.id == trackId }.takeIf { it >= 0 }
+            ?: return
+        removeTrackFromQueueAt(index)
+    }
 
-        val currentTrackId = _currentTrack.value?.id
-        val updatedQueue = currentQueue.toMutableList().apply { removeAt(removeIndex) }
-        _queue.value = updatedQueue
+    fun removeTrackFromQueueAt(removeIndex: Int) {
+        val state = _queueState.value
+        if (removeIndex !in state.tracks.indices) return
 
-        val newCurrentIndex = if (currentTrackId != null) {
-            updatedQueue.indexOfFirst { it.id == currentTrackId }
-        } else {
-            -1
+        // Queue entries may reference the same media Track more than once.
+        // Remove the exact tapped occurrence, not the first matching Track.id.
+        val removedCurrentTrack = removeIndex == state.currentIndex
+        val wasPlaying = _isPlaying.value || activePlayer?.playWhenReady == true
+        val oldShuffleOrder = if (_isShuffle.value) shuffleIndices.toList() else emptyList()
+        val oldShufflePosition = shufflePosition
+        val updated = state.tracks.toMutableList().apply { removeAt(removeIndex) }
+
+        if (removedCurrentTrack) {
+            // When shuffle is active, follow the already established shuffled sequence
+            // instead of choosing the item that happens to follow in the visible list.
+            val nextIndex = if (_isShuffle.value) {
+                oldShuffleOrder
+                    .drop((oldShufflePosition + 1).coerceAtLeast(0))
+                    .firstOrNull { it != removeIndex }
+                    ?.let { oldIndex -> if (oldIndex > removeIndex) oldIndex - 1 else oldIndex }
+            } else {
+                removeIndex.takeIf { it in updated.indices }
+            }
+
+            val shouldWrap = nextIndex == null && _repeatMode.value == RepeatMode.ALL && updated.isNotEmpty()
+            // Without a next occurrence the first queue item stays visible in the mini-player;
+            // Repeat All additionally keeps playing. Both branches used to be `0`, which made
+            // `shouldWrap` look meaningful while it decided nothing.
+            val targetIndex = nextIndex ?: 0
+
+            publishQueue(updated, targetIndex.takeIf { updated.isNotEmpty() } ?: -1)
+            if (_isShuffle.value) rebuildShuffleOrder(targetIndex)
+
+            if (updated.isNotEmpty()) {
+                // Without Repeat All, reaching the end stops playback but keeps the
+                // first queue item visible in the mini-player. Repeat All wraps to it.
+                val autoPlay = wasPlaying && (nextIndex != null || shouldWrap)
+                playTrackAtIndex(targetIndex, autoPlay = autoPlay)
+            } else {
+                stop()
+                publishQueue(emptyList(), -1)
+            }
+            return
         }
-        _queueIndex.value = newCurrentIndex
 
-        if (_isShuffle.value) {
-            rebuildShuffleOrder(newCurrentIndex)
+        val newCurrentIndex = when {
+            state.currentIndex !in state.tracks.indices -> -1
+            removeIndex < state.currentIndex -> state.currentIndex - 1
+            else -> state.currentIndex
         }
+        publishQueue(updated, newCurrentIndex)
+        if (_isShuffle.value) rebuildShuffleOrder(newCurrentIndex)
+        saveCurrentState()
+    }
+
+    fun clearQueue() {
+        publishQueue(emptyList(), -1)
+        if (_isShuffle.value) rebuildShuffleOrder(-1)
         saveCurrentState()
     }
 
     fun setQueue(newQueue: List<Track>) {
-        _queue.value = newQueue
-        val currentPlaying = _currentTrack.value
-        if (currentPlaying != null) {
-            val idx = newQueue.indexOfFirst { it.id == currentPlaying.id }
-            if (idx >= 0) {
-                _queueIndex.value = idx
-            }
+        val old = _queueState.value
+        val activeTrackId = _currentTrack.value?.id
+        val oldActive = old.tracks.getOrNull(old.currentIndex)
+        val newIndex = when {
+            oldActive == null || oldActive.id != activeTrackId ->
+                activeTrackId?.let { id -> newQueue.indexOfFirst { it.id == id } } ?: -1
+            newQueue.getOrNull(old.currentIndex)?.id == oldActive.id -> old.currentIndex
+            else -> newQueue.indices.filter { newQueue[it].id == oldActive.id }
+                .minByOrNull { kotlin.math.abs(it - old.currentIndex) } ?: -1
         }
-        if (_isShuffle.value) {
-            rebuildShuffleOrder(_queueIndex.value)
-        }
+        publishQueue(newQueue, newIndex)
+        if (_isShuffle.value) rebuildShuffleOrder(newIndex)
         saveCurrentState()
     }
 
     fun moveQueueTrack(fromIndex: Int, toIndex: Int) {
-        val current = _queue.value.toMutableList()
-        if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
-
-        // The active queue occurrence is identified by its index, not Track.id:
-        // the same media file can appear more than once in the queue.
-        val previousCurrentIndex = _queueIndex.value
-        val item = current.removeAt(fromIndex)
-        current.add(toIndex, item)
-        _queue.value = current
-
-        val adjustedCurrentIndex = when {
-            previousCurrentIndex !in current.indices -> previousCurrentIndex
-            previousCurrentIndex == fromIndex -> toIndex
-            fromIndex < previousCurrentIndex && toIndex >= previousCurrentIndex -> previousCurrentIndex - 1
-            fromIndex > previousCurrentIndex && toIndex <= previousCurrentIndex -> previousCurrentIndex + 1
-            else -> previousCurrentIndex
+        val oldTracks = _queue.value
+        if (fromIndex !in oldTracks.indices || toIndex !in oldTracks.indices || fromIndex == toIndex) return
+        val updated = oldTracks.toMutableList()
+        val updatedEntryIds = _queueState.value.entryIds.toMutableList()
+        val moved = updated.removeAt(fromIndex)
+        updated.add(toIndex, moved)
+        val movedEntryId = updatedEntryIds.removeAt(fromIndex)
+        updatedEntryIds.add(toIndex, movedEntryId)
+        val oldIndex = _queueIndex.value
+        val newIndex = when {
+            oldIndex !in oldTracks.indices -> -1
+            oldIndex == fromIndex -> toIndex
+            fromIndex < oldIndex && toIndex >= oldIndex -> oldIndex - 1
+            fromIndex > oldIndex && toIndex <= oldIndex -> oldIndex + 1
+            else -> oldIndex
         }
-        if (adjustedCurrentIndex in current.indices) {
-            _queueIndex.value = adjustedCurrentIndex
-        }
-
-        if (_isShuffle.value) {
-            rebuildShuffleOrder(_queueIndex.value)
-        }
+        publishQueue(updated, newIndex, updatedEntryIds)
+        if (_isShuffle.value) rebuildShuffleOrder(newIndex)
         saveCurrentState()
     }
 
@@ -1230,8 +1377,9 @@ class PlaybackManager private constructor(private val context: Context) {
         _sleepTimerMode.value = 0
     }
 
-    private var equalizerVolumeRestoreTarget: Float? = null
     private var equalizerVolumeTransitionJob: Job? = null
+    private var equalizerVolumeTransitionGeneration: Long = 0L
+    private var equalizerTransitionGain: Float = 1f
 
     fun setEqualizerEnabled(enabled: Boolean) {
         _isEqualizerEnabled.value = enabled
@@ -1241,6 +1389,12 @@ class PlaybackManager private constructor(private val context: Context) {
 
         val player = activePlayer
         if (player == null || (!player.isPlaying && !player.playWhenReady)) {
+            ++equalizerVolumeTransitionGeneration
+            equalizerVolumeTransitionJob?.cancel()
+            equalizerVolumeTransitionJob = null
+            equalizerTransitionGain = 1f
+            playerA?.let { volumeCoordinator.setTransitionGain(it, 1f) }
+            playerB?.let { volumeCoordinator.setTransitionGain(it, 1f) }
             if (!enabled) {
                 // When disabling without active playback: zero bands first as in Rhythm
                 equalizerController.equalizerProcessor.setLevels(List(5) { 0 })
@@ -1249,60 +1403,45 @@ class PlaybackManager private constructor(private val context: Context) {
             return
         }
 
-        val restoreVolume = equalizerVolumeRestoreTarget ?: (if (player.volume > 0f) player.volume else 1.0f)
-        if (restoreVolume <= 0f) {
-            equalizerController.setEnabled(enabled)
-            return
-        }
-
+        val generation = ++equalizerVolumeTransitionGeneration
         equalizerVolumeTransitionJob?.cancel()
-        equalizerVolumeRestoreTarget = restoreVolume
 
-        // Flag internal volume adjustment so ReplayGain engine doesn't overwrite with ducked values
-        replayGainController.isInternalVolumeAdjustment = true
-
-        // 1. Duck player volume to 0.0f on both dual-players to completely silence transient DSP / buffer burst
-        playerA?.volume = 0.0f
-        playerB?.volume = 0.0f
+        // Duck only the temporary transition factor. ReplayGain and crossfade factors remain
+        // intact and are multiplied back in by PlayerVolumeCoordinator on every update.
+        equalizerTransitionGain = 0f
+        playerA?.let { volumeCoordinator.setTransitionGain(it, 0f) }
+        playerB?.let { volumeCoordinator.setTransitionGain(it, 0f) }
 
         equalizerVolumeTransitionJob = serviceScope.launch(Dispatchers.Main.immediate) {
             try {
-                // If disabling, set the band levels to 0 (flat) first before waiting,
-                // so DSP coefficients transition smoothly in the background without burst.
                 if (!enabled) {
                     equalizerController.equalizerProcessor.setLevels(List(5) { 0 })
                 }
 
-                // 2. Wait for ducked volume state to propagate and audio track's buffer to clear
-                // Use 300ms when disabling to ensure audio buffer is completely drained in silence
                 val drainDelay = if (enabled) 120L else 300L
                 delay(drainDelay)
-
-                // 3. Safely toggle equalizer enabled state while fully silent
                 equalizerController.setEnabled(enabled)
 
-                // 4. Settle delay to allow audio pipeline / hardware DSP to fully transition
-                // 550ms deactivation settle delay ensures driver pops finish in complete silence
                 val settleDelay = if (enabled) 45L else 550L
                 delay(settleDelay)
 
-                // 5. Smoothly ramp volume back up to restoreVolume from 0.0f over 10 steps (200ms total)
                 val rampSteps = 10
                 val rampStepDelayMs = 20L
                 repeat(rampSteps) { step ->
                     val fraction = (step + 1).toFloat() / rampSteps.toFloat()
-                    val targetVol = restoreVolume * fraction
-                    playerA?.volume = targetVol
-                    playerB?.volume = targetVol
+                    equalizerTransitionGain = fraction
+                    playerA?.let { volumeCoordinator.setTransitionGain(it, fraction) }
+                    playerB?.let { volumeCoordinator.setTransitionGain(it, fraction) }
                     delay(rampStepDelayMs)
                 }
             } finally {
-                if (equalizerVolumeRestoreTarget == restoreVolume) {
-                    playerA?.volume = restoreVolume
-                    playerB?.volume = restoreVolume
-                    equalizerVolumeRestoreTarget = null
+                // A cancelled older transition must not un-duck a newer one.
+                if (equalizerVolumeTransitionGeneration == generation) {
+                    equalizerTransitionGain = 1f
+                    playerA?.let { volumeCoordinator.setTransitionGain(it, 1f) }
+                    playerB?.let { volumeCoordinator.setTransitionGain(it, 1f) }
+                    equalizerVolumeTransitionJob = null
                 }
-                replayGainController.isInternalVolumeAdjustment = false
             }
         }
     }
@@ -1534,13 +1673,17 @@ class PlaybackManager private constructor(private val context: Context) {
                         _duration.value = player.duration
                     }
 
+                    // A crossfade must not fire while the user is scrubbing: dragging through
+                    // the last crossfade window would switch the track mid-drag (the cassette
+                    // skin seeks on every drag event). It fires normally once the drag settled.
                     if (_sleepTimerMode.value == -1) {
                         // Stop on end of current track: do not crossfade, stop cleanly when track reaches end
                         if (_duration.value > 0L && player.currentPosition >= _duration.value - 300L) {
                             pause()
                             cancelSleepTimer()
                         }
-                    } else if (crossfadeController.shouldTriggerCrossfade(
+                    } else if (SystemClock.elapsedRealtime() - lastSeekAtElapsedMs > SEEK_CROSSFADE_SUPPRESS_MS &&
+                        crossfadeController.shouldTriggerCrossfade(
                             currentPositionMs = player.currentPosition,
                             totalDurationMs = _duration.value,
                             hasNextTrack = hasNextTrack()
@@ -1552,6 +1695,13 @@ class PlaybackManager private constructor(private val context: Context) {
                 tickCount++
                 if (tickCount % 60 == 0) {
                     saveCurrentState()
+                    // Позиция в журнале показывает, дошёл ли плеер до конца трека или
+                    // остановился намертво: без неё не отличить остановку от зависания.
+                    PlaybackDiagnostics.log(
+                        "position: ${activePlayer?.currentPosition}ms " +
+                            "state=${activePlayer?.playbackState} " +
+                            "track=${_currentTrack.value?.title}"
+                    )
                 }
                 delay(250)
             }
@@ -1586,41 +1736,22 @@ class PlaybackManager private constructor(private val context: Context) {
         try {
             if (_queue.value.isNotEmpty() || _currentTrack.value != null) return
 
-            val savedQueueIds = settingsDataStore.getInitialQueueTrackIds().ifEmpty {
-                settingsDataStore.getInitialCustomAllTracksOrder().ifEmpty {
-                    try {
-                        settingsDataStore.queueTrackIdsFlow.first()
-                    } catch (_: Exception) {
-                        emptyList()
-                    }
-                }
-            }
-            val savedQueueIndex = if (settingsDataStore.getInitialLastQueueIndex() >= 0) {
-                settingsDataStore.getInitialLastQueueIndex()
-            } else {
-                try {
-                    settingsDataStore.lastQueueIndexFlow.first()
-                } catch (_: Exception) {
-                    -1
-                }
-            }
-            val lastTrackId = if (settingsDataStore.getInitialLastTrackId() > 0) {
-                settingsDataStore.getInitialLastTrackId()
-            } else {
-                try {
-                    settingsDataStore.lastTrackIdFlow.first()
-                } catch (_: Exception) {
-                    -1L
-                }
-            }
-            val lastPos = settingsDataStore.getInitialLastPosition().coerceAtLeast(0L)
+            // null means no queue snapshot exists (legacy install); emptyList() means the
+            // user explicitly saved an empty queue. Never substitute the library for the latter.
+            val savedQueueIds = settingsDataStore.getSavedQueueTrackIds()
+            // DataStore first: the SharedPreferences cache is flushed asynchronously, so
+            // after a process kill it can hold the previous save while DataStore already
+            // has the newer one. The cache remains only a legacy fallback.
+            val savedQueueIndex = settingsDataStore.getSavedLastQueueIndex()
+            val lastTrackId = settingsDataStore.getSavedLastTrackId()
+            val lastPos = settingsDataStore.getSavedLastPosition().coerceAtLeast(0L)
 
-            val restoredQueue = if (savedQueueIds.isNotEmpty()) {
+            val restoredQueue = if (!savedQueueIds.isNullOrEmpty()) {
                 if (!availableTracks.isNullOrEmpty()) {
-                    val map = availableTracks.associateBy { it.id }
-                    savedQueueIds.mapNotNull { map[it] }.ifEmpty {
-                        repository.getTracksByIds(savedQueueIds)
-                    }
+                    val tracksById = availableTracks.associateBy { it.id }
+                    val resolved = savedQueueIds.mapNotNull { tracksById[it] }
+                    if (resolved.size == savedQueueIds.size) resolved
+                    else repository.getTracksByIds(savedQueueIds)
                 } else {
                     repository.getTracksByIds(savedQueueIds)
                 }
@@ -1629,73 +1760,93 @@ class PlaybackManager private constructor(private val context: Context) {
             }
 
             if (restoredQueue.isNotEmpty()) {
-                _queue.value = restoredQueue
-                val targetIndex = if (savedQueueIndex in restoredQueue.indices) {
-                    savedQueueIndex
-                } else if (lastTrackId > 0) {
-                    restoredQueue.indexOfFirst { it.id == lastTrackId }.coerceAtLeast(0)
+                // Prefer the saved index only when it points at the saved current track.
+                // For duplicate IDs, this preserves the exact occurrence. If the index is stale,
+                // choose the matching occurrence nearest to it rather than the first duplicate.
+                val matchingIndices = if (lastTrackId > 0L) {
+                    restoredQueue.indices.filter { restoredQueue[it].id == lastTrackId }
                 } else {
-                    0
+                    emptyList()
                 }
-                _queueIndex.value = targetIndex
+                val targetIndex = when {
+                    savedQueueIndex in restoredQueue.indices &&
+                        (lastTrackId <= 0L || restoredQueue[savedQueueIndex].id == lastTrackId) ->
+                        savedQueueIndex
+                    matchingIndices.isNotEmpty() && savedQueueIndex >= 0 ->
+                        matchingIndices.minByOrNull { kotlin.math.abs(it - savedQueueIndex) }!!
+                    matchingIndices.isNotEmpty() -> matchingIndices.first()
+                    savedQueueIndex in restoredQueue.indices -> savedQueueIndex
+                    else -> 0
+                }
 
-                val trackToRestore = if (lastTrackId > 0) {
-                    restoredQueue.find { it.id == lastTrackId } ?: restoredQueue.getOrNull(targetIndex)
-                } else {
-                    restoredQueue.getOrNull(targetIndex)
-                }
-
-                if (trackToRestore != null && _currentTrack.value == null) {
-                    _currentTrack.value = trackToRestore
-                    _duration.value = trackToRestore.duration
-                    _playbackPosition.value = lastPos
-                    updateAudioSpecsForTrack(trackToRestore, activePlayer)
-                    val player = activePlayer
-                    if (player != null) {
-                        executePlay(player, trackToRestore, startPaused = true)
-                        if (lastPos > 0) {
-                            player.seekTo(lastPos)
-                        }
-                    } else {
-                        pendingPlayTrack = PendingPlay(trackToRestore, startPaused = true)
-                    }
-                }
-            } else if (lastTrackId > 0) {
-                // If no saved queue IDs, fallback to finding last track in allTracks
-                // The DAO no longer sorts in SQL, so restore the alphabetical queue order
-                // that this fallback used to get for free.
+                // Current track and queue index are derived from the same exact queue slot.
+                val trackToRestore = restoredQueue[targetIndex]
+                publishQueue(restoredQueue, targetIndex)
+                restoreTrackAtPosition(trackToRestore, lastPos)
+            } else if (savedQueueIds == null && lastTrackId > 0L) {
+                // Legacy data without a saved queue snapshot: retain the old alphabetical
+                // library fallback. A deliberately empty saved snapshot never enters this path.
                 val allTracks = repository.allTracks.first()
                     .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
-                val track = allTracks.find { it.id == lastTrackId }
-                if (track != null && _currentTrack.value == null) {
-                    _queue.value = allTracks
-                    val idx = allTracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-                    _queueIndex.value = idx
-                    _currentTrack.value = track
-                    _duration.value = track.duration
-                    _playbackPosition.value = lastPos
-                    updateAudioSpecsForTrack(track, activePlayer)
-                    val player = activePlayer
-                    if (player != null) {
-                        executePlay(player, track, startPaused = true)
-                        if (lastPos > 0) {
-                            player.seekTo(lastPos)
-                        }
-                    } else {
-                        pendingPlayTrack = PendingPlay(track, startPaused = true)
-                    }
+                val matchingIndices = allTracks.indices.filter { allTracks[it].id == lastTrackId }
+                if (matchingIndices.isNotEmpty()) {
+                    val targetIndex = matchingIndices.first()
+                    val track = allTracks[targetIndex]
+                    publishQueue(allTracks, targetIndex)
+                    restoreTrackAtPosition(track, lastPos)
+                } else {
+                    restoreStandaloneTrack(lastTrackId, lastPos)
                 }
+            } else if (savedQueueIds != null && savedQueueIds.isEmpty() && lastTrackId > 0L) {
+                // The queue was intentionally empty. Restore the last track for the player
+                // without populating the queue with the entire media library.
+                restoreStandaloneTrack(lastTrackId, lastPos)
             }
         } catch (e: Exception) {
             Log.e("PlaybackManager", "Error restoring saved queue: ${e.message}", e)
         }
     }
 
+    private suspend fun restoreStandaloneTrack(trackId: Long, positionMs: Long) {
+        val track = repository.getTracksByIds(listOf(trackId)).firstOrNull() ?: return
+        publishQueue(emptyList(), -1)
+        restoreTrackAtPosition(track, positionMs)
+    }
+
+    private fun restoreTrackAtPosition(track: Track, positionMs: Long) {
+        if (_currentTrack.value != null) return
+        _currentTrack.value = track
+        _duration.value = track.duration
+        _playbackPosition.value = positionMs
+        updateAudioSpecsForTrack(track, activePlayer)
+        val player = activePlayer
+        if (player != null) {
+            executePlay(player, track, startPaused = true)
+            if (positionMs > 0L) player.seekTo(positionMs)
+        } else {
+            pendingPlayTrack = PendingPlay(track, startPaused = true, positionMs = positionMs)
+        }
+    }
+
     private var lastSavedQueueIds: List<Long>? = null
 
     /**
+     * A single writer keeps the persisted state in the same order as the events that
+     * produced it. A mutex alone did not: the snapshot was read before the writing
+     * coroutine was scheduled, so an older track/position could land on disk last.
+     */
+    private val playbackStateWriter = PlaybackStateWriter(serviceScope) { trackId, position, queueIds, queueIndex ->
+        settingsDataStore.savePlaybackState(
+            trackId = trackId,
+            position = position,
+            queueIds = queueIds,
+            queueIndex = queueIndex
+        )
+    }
+
+    /**
      * MediaStore/ID3 durations routinely differ from ExoPlayer's by tens of milliseconds.
-     * Rewriting the row for such a difference invalidated the tracks table on every track
+     * Rewriting the row for such a difference invalidates the tracks table on every track
      * start, which made the whole library re-filter and recompose while the user was
      * scrolling. Only persist a genuinely different duration.
      */
@@ -1710,26 +1861,23 @@ class PlaybackManager private constructor(private val context: Context) {
         val pos = _playbackPosition.value
         val q = _queue.value
         val idx = _queueIndex.value
-        if (track == null && q.isEmpty()) return
-
-        val ids = if (q.isNotEmpty()) q.map { it.id } else null
+        val ids = q.map { it.id }
+        // An empty queue is still a meaningful state and must be persisted even when no
+        // track is currently playing (for example, after the user clears the queue).
         // Serialising the whole queue id list is only needed when the queue actually changed;
         // it used to be rebuilt and written to disk every few seconds during playback.
         val queueChanged = ids != lastSavedQueueIds
+        if (track == null && q.isEmpty() && !queueChanged) return
         if (queueChanged) lastSavedQueueIds = ids
 
-        val trackId = track?.id ?: -1L
-        val queueIndex = if (idx >= 0) idx else null
         // Never write on the main thread: this runs on every track change and periodically
         // during playback, and the disk flush used to land inside the frame budget.
-        serviceScope.launch(Dispatchers.IO) {
-            settingsDataStore.savePlaybackState(
-                trackId = trackId,
-                position = pos,
-                queueIds = if (queueChanged) ids else null,
-                queueIndex = queueIndex
-            )
-        }
+        playbackStateWriter.submit(
+            trackId = track?.id ?: -1L,
+            position = pos,
+            queueIds = if (queueChanged) ids else null,
+            queueIndex = idx
+        )
     }
 
     private fun updateAudioSpecsFromPlayer(player: ExoPlayer?) {
@@ -1745,21 +1893,14 @@ class PlaybackManager private constructor(private val context: Context) {
         var channels = if ((audioFormat?.channelCount ?: 0) > 0) audioFormat!!.channelCount else visualizerController.getCurrentChannelCount()
         if (channels <= 0) channels = currentSpecs.channelCount
 
-        val encoding = visualizerController.getCurrentEncoding()
-        val bitDepth = when (encoding) {
-            C.ENCODING_PCM_24BIT -> 24
-            C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> 32
-            else -> currentSpecs.bitDepth
-        }
-
-        val format = detectFormat(track, audioFormat?.sampleMimeType)
+         val format = detectFormat(track, audioFormat?.sampleMimeType)
         val isLossless = format in listOf("FLAC", "WAV", "ALAC", "AIFF", "DSD")
 
         _trackAudioSpecs.value = AudioTrackSpecs(
             format = format,
             sampleRateHz = sampleRate,
             bitrateKbps = bitrateKbps,
-            bitDepth = bitDepth,
+            bitDepth = currentSpecs.bitDepth,
             channelCount = channels,
             isLossless = isLossless
         )
@@ -1796,12 +1937,13 @@ class PlaybackManager private constructor(private val context: Context) {
         if (track.size > 0 && track.duration > 0) {
             calcBitrate = ((track.size * 8L) / track.duration).toInt()
         }
-        if (calcBitrate !in 32..9216) {
-            calcBitrate = if (isLossless) (if (format == "WAV") 1411 else 850) else 320
-        }
+        // Do not invent a bitrate from the codec name: variable-bitrate and
+        // lossless files can differ substantially. Zero means "unknown" in the UI.
+        if (calcBitrate !in 32..9216) calcBitrate = 0
 
         val sampleRate = if (isLossless && (format == "FLAC" || format == "WAV")) 48000 else 44100
-        val bitDepth = if (isLossless && calcBitrate > 2000) 24 else 16
+        // FLAC bit depth is read from STREAMINFO; bitrate is not a reliable indicator.
+        val bitDepth = if (format == "FLAC") 0 else 16
 
         return AudioTrackSpecs(
             format = format,
@@ -1822,25 +1964,23 @@ class PlaybackManager private constructor(private val context: Context) {
             var bitrate = initial.bitrateKbps
             var detectedFormat = initial.format
             var isLossless = initial.isLossless
+            var bitDepth = initial.bitDepth
+            var channelCount = initial.channelCount
 
+            val mmr = MediaMetadataRetriever()
             try {
-                val mmr = MediaMetadataRetriever()
-                if (track.path.isNotBlank() && File(track.path).exists()) {
+                if (track.path.isNotBlank() && File(track.path).isFile) {
                     mmr.setDataSource(track.path)
                 } else {
                     mmr.setDataSource(context, track.uri)
                 }
 
                 val mmrBitrate = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull()
-                if (mmrBitrate != null && mmrBitrate > 0) {
-                    bitrate = mmrBitrate / 1000
-                }
+                if (mmrBitrate != null && mmrBitrate > 0) bitrate = mmrBitrate / 1000
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     val mmrSampleRate = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE)?.toIntOrNull()
-                    if (mmrSampleRate != null && mmrSampleRate > 0) {
-                        sampleRate = mmrSampleRate
-                    }
+                    if (mmrSampleRate != null && mmrSampleRate > 0) sampleRate = mmrSampleRate
                 }
 
                 val mime = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
@@ -1848,15 +1988,24 @@ class PlaybackManager private constructor(private val context: Context) {
                     detectedFormat = detectFormat(track, mime)
                     isLossless = detectedFormat in listOf("FLAC", "WAV", "ALAC", "AIFF", "DSD")
                 }
-
-                mmr.release()
             } catch (e: Exception) {
-                // Fallback to initial
+                // Keep initial values if platform metadata is unavailable.
+            } finally {
+                try { mmr.release() } catch (_: Exception) {}
+            }
+
+            // Read original encoded characteristics, independently of the decoded PCM output.
+            if (detectedFormat == "FLAC") {
+                readFlacStreamInfo(track)?.let { info ->
+                    sampleRate = info.sampleRateHz
+                    bitDepth = info.bitDepth
+                    channelCount = info.channelCount
+                }
             }
 
             val playerFormat = withContext(Dispatchers.Main) { player?.audioFormat }
             if (playerFormat != null) {
-                if (playerFormat.sampleRate > 0) sampleRate = playerFormat.sampleRate
+                if (playerFormat.sampleRate > 0 && detectedFormat != "FLAC") sampleRate = playerFormat.sampleRate
                 if (playerFormat.bitrate > 0) bitrate = playerFormat.bitrate / 1000
                 if (!playerFormat.sampleMimeType.isNullOrBlank()) {
                     detectedFormat = detectFormat(track, playerFormat.sampleMimeType)
@@ -1864,20 +2013,90 @@ class PlaybackManager private constructor(private val context: Context) {
                 }
             }
 
+            if (_currentTrack.value?.id != track.id) return@launch
+
             _trackAudioSpecs.value = AudioTrackSpecs(
                 format = detectedFormat,
                 sampleRateHz = sampleRate,
                 bitrateKbps = bitrate,
-                bitDepth = if (isLossless && (sampleRate > 48000 || bitrate > 2000)) 24 else 16,
-                channelCount = playerFormat?.channelCount ?: 2,
+                bitDepth = bitDepth,
+                channelCount = if (channelCount > 0) channelCount else (playerFormat?.channelCount ?: 2),
                 isLossless = isLossless
             )
+        }
+    }
+
+    private data class FlacStreamInfo(val sampleRateHz: Int, val channelCount: Int, val bitDepth: Int)
+
+    /** Reads the FLAC STREAMINFO block (original sample rate, channels and bits per sample). */
+    private fun readFlacStreamInfo(track: Track): FlacStreamInfo? {
+        return try {
+            val input = if (track.path.isNotBlank() && File(track.path).isFile) {
+                File(track.path).inputStream()
+            } else {
+                context.contentResolver.openInputStream(track.uri) ?: return null
+            }
+            input.use { raw ->
+                val data = DataInputStream(raw)
+                if (data.readInt() != 0x664C6143) return null // fLaC
+
+                var blockCount = 0
+                while (true) {
+                    // A FLAC metadata chain is finite. Reject malformed headers and cap
+                    // the number/size of blocks so corrupt files cannot cause unbounded work.
+                    if (++blockCount > 128) return null
+                    val header = data.read()
+                    if (header < 0) return null
+                    val isLast = (header and 0x80) != 0
+                    val blockType = header and 0x7F
+                    val blockLength = (data.readUnsignedByte() shl 16) or
+                        (data.readUnsignedByte() shl 8) or data.readUnsignedByte()
+                    if (blockLength > 16 * 1024 * 1024) return null
+
+                    if (blockType == 0) {
+                        if (blockLength != 34) return null
+                        val info = ByteArray(34)
+                        data.readFully(info)
+                        var packed = 0L
+                        for (index in 10..17) packed = (packed shl 8) or (info[index].toLong() and 0xFFL)
+                        val rate = (packed ushr 44).toInt()
+                        val channels = ((packed ushr 41) and 0x7L).toInt() + 1
+                        val depth = ((packed ushr 36) and 0x1FL).toInt() + 1
+                        if (rate <= 0 || channels !in 1..8 || depth !in 4..32) return null
+                        return FlacStreamInfo(rate, channels, depth)
+                    }
+
+                    var remaining = blockLength
+                    while (remaining > 0) {
+                        val skipped = data.skip(remaining.toLong()).coerceAtMost(remaining.toLong()).toInt()
+                        if (skipped > 0) {
+                            remaining -= skipped
+                        } else {
+                            // skip() is allowed to return zero; consume one byte or stop at EOF.
+                            if (data.read() < 0) return null
+                            remaining--
+                        }
+                    }
+                    if (isLast) return null
+                }
+                @Suppress("UNREACHABLE_CODE")
+                null
+            }
+        } catch (error: Exception) {
+            Log.w("PlaybackManager", "Unable to read FLAC STREAMINFO: " + error.message)
+            null
         }
     }
 
     companion object {
         @Volatile
         private var INSTANCE: PlaybackManager? = null
+
+        /** Window after a user seek during which a new crossfade must not be triggered. */
+        private const val SEEK_CROSSFADE_SUPPRESS_MS = 1_200L
+
+        /** Output factor applied to both players while another app is ducking us. */
+        private const val DUCK_GAIN = 0.2f
 
         fun getInstance(context: Context): PlaybackManager {
             return INSTANCE ?: synchronized(this) {

@@ -19,6 +19,9 @@ interface TrackDao {
     @Query("SELECT * FROM tracks")
     fun getAllTracksDirect(): List<TrackEntity>
 
+    @Query("SELECT id FROM tracks")
+    suspend fun getAllTrackIds(): List<Long>
+
     @Query("SELECT * FROM tracks WHERE id = :id LIMIT 1")
     suspend fun getTrackById(id: Long): TrackEntity?
 
@@ -87,6 +90,19 @@ interface FavoriteDao {
 
     @Query("DELETE FROM favorites WHERE trackId = :trackId")
     suspend fun removeFavorite(trackId: Long)
+
+    /**
+     * Read-modify-write must be one Room transaction. Separate repository calls can
+     * interleave when the user taps the favorite control repeatedly or from two lists.
+     */
+    @Transaction
+    suspend fun toggleFavorite(trackId: Long) {
+        if (isFavoriteDirect(trackId)) {
+            removeFavorite(trackId)
+        } else {
+            addFavorite(FavoriteEntity(trackId = trackId))
+        }
+    }
 }
 
 @Dao
@@ -109,7 +125,10 @@ interface PlaylistDao {
     @Query("DELETE FROM playlist_track_cross_ref WHERE playlistId = :playlistId")
     suspend fun clearPlaylistTracks(playlistId: Long)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    // IGNORE, not REPLACE: the row is identified by (playlistId, trackId). REPLACE deleted the
+    // existing row and inserted a new one with the next position, so adding a track that was
+    // already in the playlist silently moved it to the end of the list.
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun addTrackToPlaylist(crossRef: PlaylistTrackCrossRef)
 
     @Query("SELECT MAX(position) FROM playlist_track_cross_ref WHERE playlistId = :playlistId")

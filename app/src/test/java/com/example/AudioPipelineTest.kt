@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.service.CrossfadeController
+import com.example.service.PlayerVolumeCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -9,16 +10,11 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class ExampleUnitTest {
-    @Test
-    fun addition_isCorrect() {
-        assertEquals(4, 2 + 2)
-    }
-
+class AudioPipelineTest {
     @Test
     fun `test crossfade controller trigger conditions`() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val controller = CrossfadeController(scope)
+        val controller = CrossfadeController(scope, PlayerVolumeCoordinator())
 
         assertEquals(true, controller.isEnabled)
         assertEquals(4, controller.durationSeconds)

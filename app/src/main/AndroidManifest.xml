@@ -119,6 +119,19 @@
             </intent-filter>
         </service>
 
+        <!--
+            Media3 expects exactly one receiver for MEDIA_BUTTON. Without it the media
+            buttons of the notification and of a headset do not reach the session, and
+            Media3 logs "Couldn't find a unique registered media button receiver".
+        -->
+        <receiver
+            android:name="androidx.media3.session.MediaButtonReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

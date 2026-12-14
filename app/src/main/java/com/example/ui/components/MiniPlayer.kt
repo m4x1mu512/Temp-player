@@ -66,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -171,6 +172,17 @@ fun MiniPlayer(
         val configuration = LocalConfiguration.current
         val isLandscape = autoRotate && (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
         val isCompactWidth = configuration.screenWidthDp < 360
+        // Read the theme actually applied by MyApplicationTheme. This keeps collapsed
+        // controls independent from the separately selected mini-player background color.
+        val appUsesDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+        val appUsesLightTheme = !appUsesDarkTheme
+        // Collapsed mini-player controls follow the app theme, never the selected player
+        // background color. The play button uses the inverse foreground/background pair.
+        val miniControlColor = if (appUsesLightTheme) Color.Black else Color.White
+        val miniPlayButtonColor = if (appUsesLightTheme) Color.Black else Color.White
+        val miniPlayIconColor = if (appUsesLightTheme) Color.White else Color.Black
+        val useWhiteAlbumModeText = appUsesDarkTheme
+        val useBlackMiniPlayerText = appUsesLightTheme
         val colorScheme = rememberMiniPlayerColors(
             bgMode = bgMode,
             albumArtUri = currentTrack.albumArtUri,
@@ -323,7 +335,7 @@ fun MiniPlayer(
                                     text = currentTrack.title,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = colorScheme.onSurfaceColor,
+                                    color = if (appUsesLightTheme) Color.Black else Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -332,7 +344,7 @@ fun MiniPlayer(
                                     Text(
                                         text = currentTrack.artist,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = colorScheme.accentColor,
+                                        color = if (appUsesLightTheme) Color.Black else Color.White,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -361,7 +373,7 @@ fun MiniPlayer(
                                 Icon(
                                     imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                                     contentDescription = if (isFavorite) "Удалить из избранного" else "В избранное",
-                                    tint = if (isFavorite) FavoriteRed else colorScheme.onSurfaceVariantColor,
+                                    tint = if (isFavorite) FavoriteRed else miniControlColor,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
@@ -382,7 +394,7 @@ fun MiniPlayer(
                                 Icon(
                                     imageVector = Icons.Default.SkipPrevious,
                                     contentDescription = "Предыдущий трек",
-                                    tint = colorScheme.onSurfaceColor,
+                                    tint = miniControlColor,
                                     modifier = Modifier.size(26.dp)
                                 )
                             }
@@ -390,8 +402,8 @@ fun MiniPlayer(
                             FilledIconButton(
                                 onClick = onTogglePlayPause,
                                 colors = IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = colorScheme.accentColor,
-                                    contentColor = colorScheme.onAccentColor
+                                    containerColor = miniPlayButtonColor,
+                                    contentColor = miniPlayIconColor
                                 ),
                                 modifier = Modifier
                                     .size(46.dp)
@@ -422,7 +434,7 @@ fun MiniPlayer(
                                 Icon(
                                     imageVector = Icons.Default.SkipNext,
                                     contentDescription = "Следующий трек",
-                                    tint = colorScheme.onSurfaceColor,
+                                    tint = miniControlColor,
                                     modifier = Modifier.size(26.dp)
                                 )
                             }
@@ -515,7 +527,7 @@ fun MiniPlayer(
                                     text = currentTrack.title,
                                     style = MaterialTheme.typography.bodyLarge,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = colorScheme.onSurfaceColor,
+                                    color = if (appUsesLightTheme) Color.Black else Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -523,7 +535,7 @@ fun MiniPlayer(
                                 Text(
                                     text = currentTrack.artist,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = colorScheme.accentColor,
+                                    color = if (appUsesLightTheme) Color.Black else Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -550,7 +562,7 @@ fun MiniPlayer(
                                 Icon(
                                     imageVector = Icons.Default.SkipPrevious,
                                     contentDescription = "Предыдущий трек",
-                                    tint = colorScheme.onSurfaceColor,
+                                    tint = miniControlColor,
                                     modifier = Modifier.size(26.dp)
                                 )
                             }
@@ -559,8 +571,8 @@ fun MiniPlayer(
                             FilledIconButton(
                                 onClick = onTogglePlayPause,
                                 colors = IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = colorScheme.accentColor,
-                                    contentColor = colorScheme.onAccentColor
+                                    containerColor = miniPlayButtonColor,
+                                    contentColor = miniPlayIconColor
                                 ),
                                 modifier = Modifier
                                     .size(if (isCompactWidth) 42.dp else 48.dp)
@@ -594,7 +606,7 @@ fun MiniPlayer(
                                 Icon(
                                     imageVector = Icons.Default.SkipNext,
                                     contentDescription = "Следующий трек",
-                                    tint = colorScheme.onSurfaceColor,
+                                    tint = miniControlColor,
                                     modifier = Modifier.size(26.dp)
                                 )
                             }
