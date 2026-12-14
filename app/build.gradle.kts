@@ -114,11 +114,10 @@ android {
     includeInBundle = true
   }
   lint {
-    // Lint currently reports dozens of pre-existing errors (see the lint-report
-    // artifact uploaded by CI). Keep the report visible in CI without failing
-    // every build until they are fixed one by one; then flip this back to true
-    // (or adopt a baseline via `lint { baseline = file("lint-baseline.xml") }`).
-    abortOnError = false
+    // Blocking again: the 61 pre-existing errors are fixed (Media3 UnstableApi
+    // opted in via lint.xml, API-27 theme attributes moved to values-v27).
+    // Warnings (version nags, UseKtx, ...) do not fail the build.
+    abortOnError = true
   }
 }
 
