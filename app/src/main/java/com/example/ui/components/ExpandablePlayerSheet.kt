@@ -1920,6 +1920,8 @@ fun ExpandablePlayerSheet(
                     CassetteExpandedPlayer(
                         track = track,
                         isPlaying = isPlaying,
+                        isShuffle = isShuffle,
+                        repeatMode = repeatMode,
                         duration = duration,
                         positionFlow = positionFlow,
                         onCollapse = { collapseToMini() },
@@ -1929,6 +1931,8 @@ fun ExpandablePlayerSheet(
                         onNext = onSwipeNextTrack,
                         onSeekBack = { viewModel.seekBackward10s() },
                         onSeekForward = { viewModel.seekForward10s() },
+                        onShuffle = { viewModel.toggleShuffle() },
+                        onRepeat = { viewModel.toggleRepeat() },
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer { alpha = progressForDrawing() }
