@@ -1474,11 +1474,6 @@ private fun CassetteControlPanel(
                 CassetteButton("PLAY", if (isPlaying) "Ⅱ" else "▶", true, onPlayPause)
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("PHONES", color = CassetteBody, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                Spacer(Modifier.height(5.dp))
-                Box(Modifier.size(16.dp).clip(CircleShape).background(CassetteBody).border(3.dp, Color(0xFFAAA9B4), CircleShape))
-            }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("VOLUME", color = CassetteBody, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 Spacer(Modifier.height(5.dp))
                 Column(
