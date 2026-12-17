@@ -37,6 +37,9 @@ import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Icon
@@ -60,6 +63,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -80,6 +84,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.SettingsDataStore
+import com.example.data.model.RepeatMode
 import com.example.data.model.Track
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.random.Random
@@ -95,6 +100,8 @@ private val CassetteRed = Color(0xFFD93A2C)
 internal fun CassetteExpandedPlayer(
     track: Track,
     isPlaying: Boolean,
+    isShuffle: Boolean,
+    repeatMode: RepeatMode,
     duration: Long,
     positionFlow: StateFlow<Long>,
     onCollapse: () -> Unit,
@@ -104,6 +111,8 @@ internal fun CassetteExpandedPlayer(
     onNext: () -> Unit,
     onSeekBack: () -> Unit,
     onSeekForward: () -> Unit,
+    onShuffle: () -> Unit,
+    onRepeat: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     // The cassette deck is drawn for portrait only: lock the orientation
@@ -148,8 +157,9 @@ internal fun CassetteExpandedPlayer(
                         onSeek, onCollapse, Modifier.weight(1f).fillMaxHeight()
                     )
                     CassetteControlPanel(
-                        isPlaying, onPlayPause, onPrevious, onNext, onSeekBack,
-                        onSeekForward, onCollapse, Modifier.width(132.dp).fillMaxHeight()
+                        isPlaying, isShuffle, repeatMode, onPlayPause, onPrevious, onNext, onSeekBack,
+                        onSeekForward, onShuffle, onRepeat, onCollapse,
+                        Modifier.width(132.dp).fillMaxHeight()
                     )
                 }
             } else {
@@ -159,8 +169,9 @@ internal fun CassetteExpandedPlayer(
                         onSeek, onCollapse, Modifier.weight(1f).fillMaxHeight()
                     )
                     CassetteControlPanel(
-                        isPlaying, onPlayPause, onPrevious, onNext, onSeekBack,
-                        onSeekForward, onCollapse, Modifier.width(112.dp).fillMaxHeight()
+                        isPlaying, isShuffle, repeatMode, onPlayPause, onPrevious, onNext, onSeekBack,
+                        onSeekForward, onShuffle, onRepeat, onCollapse,
+                        Modifier.width(112.dp).fillMaxHeight()
                     )
                 }
             }
@@ -1440,11 +1451,15 @@ private fun DrawScope.drawCassetteShellTexture() {
 @Composable
 private fun CassetteControlPanel(
     isPlaying: Boolean,
+    isShuffle: Boolean,
+    repeatMode: RepeatMode,
     onPlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onSeekBack: () -> Unit,
     onSeekForward: () -> Unit,
+    onShuffle: () -> Unit,
+    onRepeat: () -> Unit,
     onCollapse: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1472,6 +1487,20 @@ private fun CassetteControlPanel(
                     CassetteButton("NEXT", "|▶", false, onNext, Modifier.weight(1f), compact = true)
                 }
                 CassetteButton("PLAY", if (isPlaying) "Ⅱ" else "▶", true, onPlayPause)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    CassetteButton(
+                        "SHUFFLE", "", isShuffle, onShuffle,
+                        Modifier.weight(1f), compact = true, icon = Icons.Default.Shuffle
+                    )
+                    CassetteButton(
+                        "REPEAT", "", repeatMode != RepeatMode.OFF, onRepeat,
+                        Modifier.weight(1f), compact = true,
+                        icon = if (repeatMode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat
+                    )
+                }
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("VOLUME", color = CassetteBody, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
@@ -1506,7 +1535,8 @@ private fun CassetteButton(
     highlighted: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    compact: Boolean = false
+    compact: Boolean = false,
+    icon: ImageVector? = null
 ) {
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
@@ -1548,12 +1578,21 @@ private fun CassetteButton(
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                symbol,
-                color = if (highlighted) Color(0xFF8C3D00) else CassetteInk,
-                fontSize = if (highlighted) 24.sp else 18.sp,
-                fontWeight = FontWeight.Black
-            )
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (highlighted) Color(0xFF8C3D00) else CassetteInk,
+                    modifier = Modifier.size(21.dp)
+                )
+            } else {
+                Text(
+                    symbol,
+                    color = if (highlighted) Color(0xFF8C3D00) else CassetteInk,
+                    fontSize = if (highlighted) 24.sp else 18.sp,
+                    fontWeight = FontWeight.Black
+                )
+            }
         }
     }
 }
