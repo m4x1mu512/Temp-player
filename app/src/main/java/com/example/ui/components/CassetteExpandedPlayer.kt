@@ -5,7 +5,7 @@ import android.content.pm.ActivityInfo
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.RepeatMode as AnimationRepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -1142,7 +1142,7 @@ private fun CassetteReel(isPlaying: Boolean, modifier: Modifier = Modifier) {
             targetValue = 360f,
             animationSpec = infiniteRepeatable(
                 animation = tween(durationMillis = 1800, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
+                repeatMode = AnimationRepeatMode.Restart
             ),
             label = "cassette_reel_rotation"
         )
