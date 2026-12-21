@@ -227,7 +227,7 @@ private fun CassetteMainDeck(
                     letterSpacing = 1.4.sp
                 )
                 Row(
-                    Modifier.fillMaxWidth().padding(start = 6.dp, top = 12.dp),
+                    Modifier.fillMaxWidth().padding(start = 6.dp, top = 22.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
@@ -255,12 +255,13 @@ private fun CassetteMainDeck(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(top = 12.dp)
                     .heightIn(max = cassetteMaxHeight)
                     .aspectRatio(33f / 52f)
             )
 
             Column(
-                Modifier.fillMaxWidth().weight(1f),
+                Modifier.fillMaxWidth().weight(1f).padding(top = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceEvenly
             ) {
