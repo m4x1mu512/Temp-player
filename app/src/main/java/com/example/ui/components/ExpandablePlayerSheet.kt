@@ -185,6 +185,12 @@ import kotlin.math.sin
 
 private enum class SheetDragDirection { NONE, VERTICAL, HORIZONTAL }
 
+// Collapsed mini-player palette for the cassette skin, matching the deck colors used
+// in CassetteExpandedPlayer so the collapsed bar reads as the same physical device.
+private val CassetteMiniBody = Color(0xFF0F1013)
+private val CassetteMiniEdge = Color(0xFF454A52)
+private val CassetteMiniInk = Color(0xFF171821)
+
 @Composable
 fun ExpandablePlayerSheet(
     viewModel: MainViewModel,
@@ -835,96 +841,122 @@ fun ExpandablePlayerSheet(
                     }
                     .testTag(if (isExpanded) "player_screen" else "mini_player")
             ) {
-                // One uniform frosted-glass surface for the collapsed player.
-                // Keep the tint translucent and avoid nested backgrounds that could
-                // create the lighter inset rectangle seen in earlier screenshots.
+                // Collapsed mini-player surface. Each skin keeps its own collapsed look:
+                // Liquid Glass keeps the frosted glass bar, the cassette skin uses the dark
+                // deck body, and the classic skin uses the album-art-derived card.
                 if (!isExpanded || animOffsetY.isRunning) {
-                    // The collapsed glass surface ends just below the progress bar,
-                    // leaving a small gap to the device's bottom edge. Round all four corners
-                    // only on this surface; the full player keeps its existing sheet geometry.
+                    // The collapsed surface ends just below the progress bar, leaving a small
+                    // gap to the device's bottom edge. Round all four corners only on this
+                    // surface; the full player keeps its existing sheet geometry.
                     val glassShape = RoundedCornerShape(
                         topStart = sheetCornerRadius,
                         topEnd = sheetCornerRadius,
                         bottomStart = if (isExpanded) 0.dp else 18.dp,
                         bottomEnd = if (isExpanded) 0.dp else 18.dp
                     )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(miniBarHeight)
-                            .graphicsLayer {
-                                // Update the glass card's clip on the render layer, not in
-                                // composition, so each animation frame does not recompose the sheet.
-                                val morphProgress = progressForDrawing()
-                                shape = RoundedCornerShape(
-                                    topStart = lerp(20.dp, 0.dp, morphProgress),
-                                    topEnd = lerp(20.dp, 0.dp, morphProgress),
-                                    bottomStart = lerp(18.dp, 0.dp, morphProgress),
-                                    bottomEnd = lerp(18.dp, 0.dp, morphProgress)
-                                )
-                                clip = true
-                                alpha = (1f - morphProgress).coerceIn(0f, 1f)
-                            }
-                            // Read only the page layer behind this sibling surface. The backdrop
-                            // is clipped to the same rounded shape, so no rectangular blur layer
-                            // can leak over the mini-player's text or controls.
-                            .then(
-                                if (backdrop != null) {
-                                    Modifier.drawBackdrop(
-                                        backdrop = backdrop,
-                                        shape = {
-                                            val morphProgress = progressForDrawing()
-                                            RoundedCornerShape(
-                                                topStart = lerp(20.dp, 0.dp, morphProgress),
-                                                topEnd = lerp(20.dp, 0.dp, morphProgress),
-                                                bottomStart = lerp(18.dp, 0.dp, morphProgress),
-                                                bottomEnd = lerp(18.dp, 0.dp, morphProgress)
-                                            )
-                                        },
-                                        effects = {
-                                            backdropBlur(24.dp.toPx())
-                                        }
-                                    )
-                                } else {
-                                    Modifier
-                                }
-                            )
-                            .background(
-                                // A restrained album-derived gradient keeps the whole collapsed
-                                // surface translucent. Keep it on this exact clipped layer so the
-                                // tint cannot form a separate inset rectangle over the artwork/text.
-                                brush = Brush.horizontalGradient(
-                                    colors = listOf(
-                                        colorScheme.backgroundColor.copy(
-                                            alpha = if (colorScheme.isDark) 0.30f else 0.25f
-                                        ),
-                                        colorScheme.accentColor.copy(
-                                            alpha = if (colorScheme.isDark) 0.17f else 0.12f
-                                        ),
-                                        colorScheme.backgroundColor.copy(
-                                            alpha = if (colorScheme.isDark) 0.30f else 0.25f
+                    // The collapsed surface morphs from a rounded card into the full-screen
+                    // sheet. Keep that clip/alpha on the render layer, not in composition, so
+                    // each animation frame does not recompose the sheet.
+                    val collapsedMorphLayer = Modifier.graphicsLayer {
+                        val morphProgress = progressForDrawing()
+                        shape = RoundedCornerShape(
+                            topStart = lerp(20.dp, 0.dp, morphProgress),
+                            topEnd = lerp(20.dp, 0.dp, morphProgress),
+                            bottomStart = lerp(18.dp, 0.dp, morphProgress),
+                            bottomEnd = lerp(18.dp, 0.dp, morphProgress)
+                        )
+                        clip = true
+                        alpha = (1f - morphProgress).coerceIn(0f, 1f)
+                    }
+                    when {
+                        liquidGlassPlayerEnabled -> Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(miniBarHeight)
+                                .then(collapsedMorphLayer)
+                                // Read only the page layer behind this sibling surface. The backdrop
+                                // is clipped to the same rounded shape, so no rectangular blur layer
+                                // can leak over the mini-player's text or controls.
+                                .then(
+                                    if (backdrop != null) {
+                                        Modifier.drawBackdrop(
+                                            backdrop = backdrop,
+                                            shape = {
+                                                val morphProgress = progressForDrawing()
+                                                RoundedCornerShape(
+                                                    topStart = lerp(20.dp, 0.dp, morphProgress),
+                                                    topEnd = lerp(20.dp, 0.dp, morphProgress),
+                                                    bottomStart = lerp(18.dp, 0.dp, morphProgress),
+                                                    bottomEnd = lerp(18.dp, 0.dp, morphProgress)
+                                                )
+                                            },
+                                            effects = { backdropBlur(24.dp.toPx()) }
                                         )
-                                    )
-                                ),
-                                shape = glassShape
-                            )
-                            // Keep the collapsed mini-player outline only while collapsed.
-                            // During expansion the full-screen Liquid Glass player covers this
-                            // layer, so do not let the mini-player's edge stroke bleed onto the
-                            // physical screen perimeter on devices with backdrop compositing.
-                            .then(
-                                if (!isExpanded && !isLiquidGlassTransitionVisible) {
-                                    Modifier.border(
-                                        width = 1.dp,
-                                        color = (if (colorScheme.isDark) Color.White else Color.Black)
-                                            .copy(alpha = 0.08f),
-                                        shape = glassShape
-                                    )
-                                } else {
-                                    Modifier
-                                }
-                            )
-                    )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .background(
+                                    // A restrained album-derived gradient keeps the whole collapsed
+                                    // surface translucent. Keep it on this exact clipped layer so the
+                                    // tint cannot form a separate inset rectangle over the artwork/text.
+                                    brush = Brush.horizontalGradient(
+                                        colors = listOf(
+                                            colorScheme.backgroundColor.copy(
+                                                alpha = if (colorScheme.isDark) 0.30f else 0.25f
+                                            ),
+                                            colorScheme.accentColor.copy(
+                                                alpha = if (colorScheme.isDark) 0.17f else 0.12f
+                                            ),
+                                            colorScheme.backgroundColor.copy(
+                                                alpha = if (colorScheme.isDark) 0.30f else 0.25f
+                                            )
+                                        )
+                                    ),
+                                    shape = glassShape
+                                )
+                                // Keep the collapsed mini-player outline only while collapsed.
+                                // During expansion the full-screen Liquid Glass player covers this
+                                // layer, so do not let the mini-player's edge stroke bleed onto the
+                                // physical screen perimeter on devices with backdrop compositing.
+                                .then(
+                                    if (!isExpanded && !isLiquidGlassTransitionVisible) {
+                                        Modifier.border(
+                                            width = 1.dp,
+                                            color = (if (colorScheme.isDark) Color.White else Color.Black)
+                                                .copy(alpha = 0.08f),
+                                            shape = glassShape
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                        )
+                        cassettePlayerEnabled -> Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(miniBarHeight)
+                                .then(collapsedMorphLayer)
+                                .background(color = CassetteMiniBody, shape = glassShape)
+                                .border(width = 1.dp, color = CassetteMiniEdge, shape = glassShape)
+                        )
+                        else -> Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(miniBarHeight)
+                                .then(collapsedMorphLayer)
+                                .background(
+                                    brush = colorScheme.backgroundBrush ?: colorScheme.backgroundColor,
+                                    shape = glassShape
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (colorScheme.isDark) Color.White.copy(alpha = 0.10f)
+                                    else Color.Black.copy(alpha = 0.10f),
+                                    shape = glassShape
+                                )
+                        )
+                    }
                 }
 
                 // 1. ALBUM ARTWORK: Smoothly interpolates size, position, and corner radius!
@@ -1154,19 +1186,23 @@ fun ExpandablePlayerSheet(
                                 text = track.title,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = if (!isExpanded) {
-                                    // The collapsed bar follows the selected application theme,
-                                    // independently of the album-art palette.
-                                    if (appUsesLightTheme) Color.Black else Color.White
-                                } else {
-                                    when {
-                                        // In dark app theme, album-art backgrounds use a black title.
-                                        miniPlayerBgMode == MiniPlayerBgMode.ALBUM_ART && !appUsesLightTheme -> Color.Black
-                                        appUsesLightTheme && colorScheme.isDark -> Color.White
-                                        !appUsesLightTheme && !colorScheme.isDark -> Color.Black
-                                        useWhiteAlbumModeControls -> Color.White
-                                        else -> colorScheme.onSurfaceColor
+                                color = when {
+                                    liquidGlassPlayerEnabled -> if (!isExpanded) {
+                                        // The collapsed bar follows the selected application theme,
+                                        // independently of the album-art palette.
+                                        if (appUsesLightTheme) Color.Black else Color.White
+                                    } else {
+                                        when {
+                                            // In dark app theme, album-art backgrounds use a black title.
+                                            miniPlayerBgMode == MiniPlayerBgMode.ALBUM_ART && !appUsesLightTheme -> Color.Black
+                                            appUsesLightTheme && colorScheme.isDark -> Color.White
+                                            !appUsesLightTheme && !colorScheme.isDark -> Color.Black
+                                            useWhiteAlbumModeControls -> Color.White
+                                            else -> colorScheme.onSurfaceColor
+                                        }
                                     }
+                                    cassettePlayerEnabled -> Color(0xFFF2F1F8)
+                                    else -> colorScheme.onSurfaceColor
                                 },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -1175,17 +1211,21 @@ fun ExpandablePlayerSheet(
                             Text(
                                 text = track.artist,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (!isExpanded) {
-                                    if (appUsesLightTheme) Color.Black else Color.White
-                                } else {
-                                    colorScheme.accentColor
+                                color = when {
+                                    liquidGlassPlayerEnabled -> if (!isExpanded) {
+                                        if (appUsesLightTheme) Color.Black else Color.White
+                                    } else {
+                                        colorScheme.accentColor
+                                    }
+                                    cassettePlayerEnabled -> Color(0xFFB9B7C6)
+                                    else -> colorScheme.onSurfaceVariantColor
                                 },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
 
-                        // Mini Player Control Buttons (Favorite, Previous/Rewind, Play/Pause, Next/Fast-Forward)
+                        // Mini Player Control Buttons (Previous/Rewind, Play/Pause, Next/Fast-Forward)
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -1205,84 +1245,230 @@ fun ExpandablePlayerSheet(
                                 }
                                 .padding(end = 8.dp)
                         ) {
-
-
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .clickable(onClick = onPreviousTrack)
-                                    .testTag("mini_player_previous"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.SkipPrevious,
-                                    contentDescription = "Предыдущий трек",
-                                    tint = if (!isExpanded) {
-                                        appTopBarActiveButtonColor
-                                    } else {
-                                        colorScheme.onSurfaceColor
-                                    },
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-
-                            FilledIconButton(
-                                onClick = { viewModel.togglePlayPause() },
-                                colors = IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = if (!isExpanded) {
-                                        appTopBarActiveButtonColor
-                                    } else if (useDarkAlbumArtExpandedPlayStyle) {
-                                        darkAlbumArtExpandedPlayButtonColor
-                                    } else {
-                                        playerControlsAccentColor
-                                    },
-                                    contentColor = if (!isExpanded) {
-                                        appTopBarActiveButtonContentColor
-                                    } else if (useDarkAlbumArtExpandedPlayStyle) {
-                                        Color.Black
-                                    } else {
-                                        playerControlsOnAccentColor
+                            when {
+                                liquidGlassPlayerEnabled -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .clickable(onClick = onPreviousTrack)
+                                            .testTag("mini_player_previous"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.SkipPrevious,
+                                            contentDescription = "Предыдущий трек",
+                                            tint = if (!isExpanded) {
+                                                appTopBarActiveButtonColor
+                                            } else {
+                                                colorScheme.onSurfaceColor
+                                            },
+                                            modifier = Modifier.size(22.dp)
+                                        )
                                     }
-                                ),
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .testTag("mini_player_play_pause")
-                            ) {
-                                AnimatedContent(
-                                    targetState = isPlaying,
-                                    transitionSpec = {
-                                        (scaleIn(spring(dampingRatio = 0.6f, stiffness = 400f)) + fadeIn(tween(140)))
-                                            .togetherWith(scaleOut(spring(dampingRatio = 0.6f, stiffness = 400f)) + fadeOut(tween(100)))
-                                    },
-                                    label = "mini_play_pause"
-                                ) { playing ->
-                                    Icon(
-                                        imageVector = if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                        contentDescription = if (playing) "Пауза" else "Воспроизведение",
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                }
-                            }
 
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .clickable(onClick = onSwipeNextTrack)
-                                    .testTag("mini_player_next"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.SkipNext,
-                                    contentDescription = "Следующий трек",
-                                    tint = if (!isExpanded) {
-                                        appTopBarActiveButtonColor
-                                    } else {
-                                        colorScheme.onSurfaceColor
-                                    },
-                                    modifier = Modifier.size(22.dp)
-                                )
+                                    FilledIconButton(
+                                        onClick = { viewModel.togglePlayPause() },
+                                        colors = IconButtonDefaults.filledIconButtonColors(
+                                            containerColor = if (!isExpanded) {
+                                                appTopBarActiveButtonColor
+                                            } else if (useDarkAlbumArtExpandedPlayStyle) {
+                                                darkAlbumArtExpandedPlayButtonColor
+                                            } else {
+                                                playerControlsAccentColor
+                                            },
+                                            contentColor = if (!isExpanded) {
+                                                appTopBarActiveButtonContentColor
+                                            } else if (useDarkAlbumArtExpandedPlayStyle) {
+                                                Color.Black
+                                            } else {
+                                                playerControlsOnAccentColor
+                                            }
+                                        ),
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .testTag("mini_player_play_pause")
+                                    ) {
+                                        AnimatedContent(
+                                            targetState = isPlaying,
+                                            transitionSpec = {
+                                                (scaleIn(spring(dampingRatio = 0.6f, stiffness = 400f)) + fadeIn(tween(140)))
+                                                    .togetherWith(scaleOut(spring(dampingRatio = 0.6f, stiffness = 400f)) + fadeOut(tween(100)))
+                                            },
+                                            label = "mini_play_pause"
+                                        ) { playing ->
+                                            Icon(
+                                                imageVector = if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                                contentDescription = if (playing) "Пауза" else "Воспроизведение",
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .clickable(onClick = onSwipeNextTrack)
+                                            .testTag("mini_player_next"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.SkipNext,
+                                            contentDescription = "Следующий трек",
+                                            tint = if (!isExpanded) {
+                                                appTopBarActiveButtonColor
+                                            } else {
+                                                colorScheme.onSurfaceColor
+                                            },
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+
+                                cassettePlayerEnabled -> {
+                                    // Physical deck-style buttons that mirror the cassette control panel:
+                                    // cream transport keys with a dark border and an orange Play.
+                                    val creamBrush = Brush.verticalGradient(
+                                        colorStops = arrayOf(
+                                            0.0f to Color(0xFFFFFFFF),
+                                            0.62f to Color(0xFFF9F9FD),
+                                            0.66f to Color(0xFFD8D8E0),
+                                            1.0f to Color(0xFFBFC0CA)
+                                        )
+                                    )
+                                    val orangeBrush = Brush.verticalGradient(
+                                        colorStops = arrayOf(
+                                            0.0f to Color(0xFFFFE09A),
+                                            0.18f to Color(0xFFFFC85A),
+                                            0.66f to Color(0xFFFFB12E),
+                                            0.68f to Color(0xFFEF8D12),
+                                            1.0f to Color(0xFFE77D08)
+                                        )
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .shadow(4.dp, RoundedCornerShape(9.dp), clip = false)
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .background(creamBrush)
+                                            .border(2.dp, CassetteMiniInk, RoundedCornerShape(9.dp))
+                                            .clickable(onClick = onPreviousTrack)
+                                            .testTag("cassette_mini_previous"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.SkipPrevious,
+                                            contentDescription = "Предыдущий трек",
+                                            tint = CassetteMiniInk,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .shadow(4.dp, RoundedCornerShape(11.dp), clip = false)
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(orangeBrush)
+                                            .border(2.dp, CassetteMiniInk, RoundedCornerShape(11.dp))
+                                            .clickable(onClick = { viewModel.togglePlayPause() })
+                                            .testTag("cassette_mini_play_pause"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        AnimatedContent(
+                                            targetState = isPlaying,
+                                            transitionSpec = {
+                                                (scaleIn(spring(dampingRatio = 0.6f, stiffness = 400f)) + fadeIn(tween(140)))
+                                                    .togetherWith(scaleOut(spring(dampingRatio = 0.6f, stiffness = 400f)) + fadeOut(tween(100)))
+                                            },
+                                            label = "cassette_mini_play_pause"
+                                        ) { playing ->
+                                            Icon(
+                                                imageVector = if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                                contentDescription = if (playing) "Пауза" else "Воспроизведение",
+                                                tint = Color(0xFF8C3D00),
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .shadow(4.dp, RoundedCornerShape(9.dp), clip = false)
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .background(creamBrush)
+                                            .border(2.dp, CassetteMiniInk, RoundedCornerShape(9.dp))
+                                            .clickable(onClick = onSwipeNextTrack)
+                                            .testTag("cassette_mini_next"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.SkipNext,
+                                            contentDescription = "Следующий трек",
+                                            tint = CassetteMiniInk,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+
+                                else -> {
+                                    // Classic: standard Material transport over the album-art card.
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(CircleShape)
+                                            .clickable(onClick = onPreviousTrack)
+                                            .testTag("classic_mini_previous"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.SkipPrevious,
+                                            contentDescription = "Предыдущий трек",
+                                            tint = colorScheme.onSurfaceColor,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                    FilledIconButton(
+                                        onClick = { viewModel.togglePlayPause() },
+                                        colors = IconButtonDefaults.filledIconButtonColors(
+                                            containerColor = playerControlsAccentColor,
+                                            contentColor = playerControlsOnAccentColor
+                                        ),
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("classic_mini_play_pause")
+                                    ) {
+                                        AnimatedContent(
+                                            targetState = isPlaying,
+                                            transitionSpec = {
+                                                (scaleIn(spring(dampingRatio = 0.6f, stiffness = 400f)) + fadeIn(tween(140)))
+                                                    .togetherWith(scaleOut(spring(dampingRatio = 0.6f, stiffness = 400f)) + fadeOut(tween(100)))
+                                            },
+                                            label = "classic_mini_play_pause"
+                                        ) { playing ->
+                                            Icon(
+                                                imageVector = if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                                contentDescription = if (playing) "Пауза" else "Воспроизведение",
+                                                modifier = Modifier.size(26.dp)
+                                            )
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(CircleShape)
+                                            .clickable(onClick = onSwipeNextTrack)
+                                            .testTag("classic_mini_next"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.SkipNext,
+                                            contentDescription = "Следующий трек",
+                                            tint = colorScheme.onSurfaceColor,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
