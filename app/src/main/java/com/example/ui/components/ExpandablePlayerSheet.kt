@@ -946,7 +946,9 @@ fun ExpandablePlayerSheet(
                                 .height(miniBarHeight)
                                 .then(collapsedMorphLayer)
                                 .background(
-                                    brush = colorScheme.backgroundBrush ?: colorScheme.backgroundColor,
+                                    brush = colorScheme.backgroundBrush ?: Brush.verticalGradient(
+                                        colors = listOf(colorScheme.backgroundColor, colorScheme.backgroundColor)
+                                    ),
                                     shape = glassShape
                                 )
                                 .border(
