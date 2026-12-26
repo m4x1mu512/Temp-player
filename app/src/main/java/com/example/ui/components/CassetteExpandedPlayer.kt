@@ -106,6 +106,7 @@ internal fun CassetteExpandedPlayer(
     duration: Long,
     positionFlow: StateFlow<Long>,
     onCollapse: () -> Unit,
+    onQueue: () -> Unit,
     onSeek: (Long) -> Unit,
     onPrevious: () -> Unit,
     onPlayPause: () -> Unit,
@@ -159,7 +160,7 @@ internal fun CassetteExpandedPlayer(
                     )
                     CassetteControlPanel(
                         isPlaying, isShuffle, repeatMode, onPlayPause, onPrevious, onNext, onSeekBack,
-                        onSeekForward, onShuffle, onRepeat, onCollapse,
+                        onSeekForward, onShuffle, onRepeat, onQueue,
                         Modifier.width(132.dp).fillMaxHeight()
                     )
                 }
@@ -171,7 +172,7 @@ internal fun CassetteExpandedPlayer(
                     )
                     CassetteControlPanel(
                         isPlaying, isShuffle, repeatMode, onPlayPause, onPrevious, onNext, onSeekBack,
-                        onSeekForward, onShuffle, onRepeat, onCollapse,
+                        onSeekForward, onShuffle, onRepeat, onQueue,
                         Modifier.width(112.dp).fillMaxHeight()
                     )
                 }
@@ -1465,7 +1466,7 @@ private fun CassetteControlPanel(
     onSeekForward: () -> Unit,
     onShuffle: () -> Unit,
     onRepeat: () -> Unit,
-    onCollapse: () -> Unit,
+    onQueue: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     BoxWithConstraints(modifier = modifier.background(CassettePanel)) {
@@ -1481,7 +1482,7 @@ private fun CassetteControlPanel(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                CassetteButton("STOP/EJECT", "■  ▲", false, onCollapse)
+                CassetteButton("STOP/EJECT", "■  ▲", false, onQueue)
                 CassetteButton("FF", "▶▶", false, onSeekForward)
                 CassetteButton("REW", "◀◀", false, onSeekBack)
                 Row(
