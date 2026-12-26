@@ -102,14 +102,14 @@ fun AudioSpecsBadge(
                     text = specs.bitDepthFormatted,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             }
 
             Icon(
                 imageVector = Icons.Default.Info,
                 contentDescription = "Характеристики звука",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                tint = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(14.dp)
             )
         }
