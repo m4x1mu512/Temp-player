@@ -452,6 +452,27 @@ fun ExpandablePlayerSheet(
         alpha = playerControlsAccentColor.alpha
     )
 
+    // Keep the collapsed Standard skin's Play/Pause button identical to the
+    // central button in the expanded player, including special swatch contrasts.
+    val classicExpandedPlayButtonColor = when {
+        useBlackSwatchBlackPlayButton -> Color.Black
+        useLightBlackSwatchDarkGrayPlayButton -> Color(0xFF454545)
+        useLightWhiteSwatchLightGrayPlayButton -> Color(0xFFD3D3D3)
+        useWhiteSwatchLightGrayPlayButton -> Color(0xFFD3D3D3)
+        useDarkAlbumArtExpandedPlayStyle -> darkAlbumArtExpandedPlayButtonColor
+        useWhiteAccentOnLightPlayer -> Color(0xFFE5E5EB)
+        else -> playerControlsAccentColor
+    }
+    val classicExpandedPlayIconColor = when {
+        useWhiteSwatchLightGrayPlayButton -> Color.White
+        useDarkAlbumArtExpandedPlayStyle ||
+            useLightAlbumArtExpandedPlayBlackGlyph ||
+            useLightMonochromeExpandedPlayBlackGlyph -> Color.Black
+        useDarkMonochromeExpandedPlayWhiteGlyph -> Color.White
+        useWhiteAccentOnLightPlayer -> Color(0xFF555660)
+        else -> playerControlsOnAccentColor
+    }
+
     val playerMaterialColorScheme = remember(
         colorScheme,
         playerControlsAccentColor,
@@ -1433,8 +1454,8 @@ fun ExpandablePlayerSheet(
                                     FilledIconButton(
                                         onClick = { viewModel.togglePlayPause() },
                                         colors = IconButtonDefaults.filledIconButtonColors(
-                                            containerColor = playerControlsAccentColor,
-                                            contentColor = playerControlsOnAccentColor
+                                            containerColor = classicExpandedPlayButtonColor,
+                                            contentColor = classicExpandedPlayIconColor
                                         ),
                                         modifier = Modifier
                                             .size(48.dp)
