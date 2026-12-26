@@ -2134,6 +2134,10 @@ fun ExpandablePlayerSheet(
                         duration = duration,
                         positionFlow = positionFlow,
                         onCollapse = { collapseToMini() },
+                        onQueue = {
+                            collapseToMiniFast()
+                            onNavigateToQueue()
+                        },
                         onSeek = { viewModel.seekTo(it) },
                         onPrevious = onPreviousTrack,
                         onPlayPause = { viewModel.togglePlayPause() },
