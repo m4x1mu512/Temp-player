@@ -1695,7 +1695,7 @@ fun ExpandablePlayerSheet(
                                         onSeek = { viewModel.seekTo(it) },
                                         playedTrackColor = if (useWhiteAccentOnLightPlayer) Color(0xFFD0D0D8) else null,
                                         timeColor = expandedPlayerTimeColor,
-                                        progressTrackHeight = 6.dp,
+                                        progressTrackHeight = 9.dp,
                                         inactiveTrackColor = when (miniPlayerBgMode) {
                                             // Use explicit opaque shades: alpha blending made the difference
                                             // barely visible against the player background.
@@ -1928,7 +1928,7 @@ fun ExpandablePlayerSheet(
                                     onSeek = { viewModel.seekTo(it) },
                                     playedTrackColor = if (useWhiteAccentOnLightPlayer) Color(0xFFD0D0D8) else null,
                                     timeColor = expandedPlayerTimeColor,
-                                    progressTrackHeight = 6.dp,
+                                    progressTrackHeight = 9.dp,
                                     inactiveTrackColor = when (miniPlayerBgMode) {
                                         // Use explicit opaque shades: alpha blending made the difference
                                         // barely visible against the player background.
