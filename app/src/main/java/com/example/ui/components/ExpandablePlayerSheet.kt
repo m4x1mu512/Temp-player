@@ -853,6 +853,9 @@ fun ExpandablePlayerSheet(
                                                 if (liquidGlassPlayerEnabled) {
                                                     isLiquidGlassTransitionVisible = true
                                                 }
+                                                if (cassettePlayerEnabled) {
+                                                    isCassetteTransitionVisible = true
+                                                }
                                                 dragOffsetY = animOffsetY.value
                                             } else if (abs(totalDragX) > 28f && abs(totalDragX) > abs(totalDragY) * 1.5f) {
                                                 isHorizontalTrackSwipe = true
@@ -1074,7 +1077,10 @@ fun ExpandablePlayerSheet(
                             // Liquid Glass owns its own full-screen morph. Keep the legacy
                             // artwork at mini-player geometry and only fade it away, rather
                             // than running a second size/position animation underneath it.
-                            val morphProgress = if (liquidGlassPlayerEnabled) 0f else drawProgress
+                            // Liquid Glass and cassette use their own full-screen surfaces.
+                            // Keep the legacy album artwork at mini-player geometry during
+                            // their reveal instead of growing it like the Standard skin.
+                            val morphProgress = if (liquidGlassPlayerEnabled || cassettePlayerEnabled) 0f else drawProgress
                             val scale = (miniScale + (1f - miniScale) * morphProgress).coerceAtLeast(0.01f)
                             val drawCornerRadius = lerp(miniCornerRadius, fullCornerRadius, morphProgress)
                             val swipe = if (isTrackSwiping) trackSwipeDragOffset else trackSwipeOffset.value
@@ -1082,17 +1088,17 @@ fun ExpandablePlayerSheet(
                             transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
                             scaleX = scale
                             scaleY = scale
-                            translationX = if (liquidGlassPlayerEnabled) {
+                            translationX = if (liquidGlassPlayerEnabled || cassettePlayerEnabled) {
                                 swipe * 0.4f
                             } else {
                                 with(density) {
                                     (lerp(miniArtX, fullArtX, drawProgress) - miniArtX).toPx()
                                 } + swipe * 0.4f
                             }
-                            translationY = if (liquidGlassPlayerEnabled) 0f else with(density) {
+                            translationY = if (liquidGlassPlayerEnabled || cassettePlayerEnabled) 0f else with(density) {
                                 (lerp(miniArtY, fullArtY, drawProgress) - miniArtY).toPx()
                             }
-                            alpha = if (liquidGlassPlayerEnabled) (1f - drawProgress).coerceIn(0f, 1f) else 1f
+                            alpha = if (liquidGlassPlayerEnabled || cassettePlayerEnabled) (1f - drawProgress).coerceIn(0f, 1f) else 1f
                             shape = RoundedCornerShape(drawCornerRadius / scale)
                             clip = true
                             shadowElevation = with(density) {
@@ -2163,7 +2169,15 @@ fun ExpandablePlayerSheet(
                         onRepeat = { viewModel.toggleRepeat() },
                         modifier = Modifier
                             .fillMaxSize()
-                            .graphicsLayer { alpha = progressForDrawing() }
+                            .graphicsLayer {
+                                val revealProgress = progressForDrawing()
+                                // Give the cassette deck a distinct bottom-up entrance.
+                                // The parent sheet already travels from the bottom edge;
+                                // this additional inner offset makes the deck surface itself
+                                // visibly rise into place instead of behaving like Standard.
+                                alpha = revealProgress
+                                translationY = screenHeightPx * (1f - revealProgress) * 0.22f
+                            }
                             .zIndex(11f)
                     )
                 }
