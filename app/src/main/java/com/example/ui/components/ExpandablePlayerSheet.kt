@@ -535,6 +535,8 @@ fun ExpandablePlayerSheet(
         // Its alpha follows the same sheet progress, so it morphs into the compact glass bar
         // instead of disappearing as soon as isExpanded changes to false.
         var isLiquidGlassTransitionVisible by remember { mutableStateOf(false) }
+        // Keep the cassette screen composed while its sheet animates, just like Liquid Glass.
+        var isCassetteTransitionVisible by remember { mutableStateOf(false) }
         val animOffsetY = remember { Animatable(maxDragPx) }
         var dragOffsetY by remember { mutableFloatStateOf(maxDragPx) }
         var isDragging by remember { mutableStateOf(false) }
@@ -585,11 +587,12 @@ fun ExpandablePlayerSheet(
         val expandToFull: () -> Unit = {
             isExpanded = true
             if (liquidGlassPlayerEnabled) isLiquidGlassTransitionVisible = true
+            if (cassettePlayerEnabled) isCassetteTransitionVisible = true
             isDragging = false
             coroutineScope.launch {
                 animOffsetY.animateTo(
                     targetValue = 0f,
-                    animationSpec = if (liquidGlassPlayerEnabled) {
+                    animationSpec = if (liquidGlassPlayerEnabled || cassettePlayerEnabled) {
                         spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow)
                     } else {
                         tween(durationMillis = 320, easing = FastOutSlowInEasing)
@@ -600,17 +603,19 @@ fun ExpandablePlayerSheet(
         val collapseToMini: () -> Unit = {
             isExpanded = false
             if (liquidGlassPlayerEnabled) isLiquidGlassTransitionVisible = true
+            if (cassettePlayerEnabled) isCassetteTransitionVisible = true
             isDragging = false
             coroutineScope.launch {
                 animOffsetY.animateTo(
                     targetValue = maxDragPx,
-                    animationSpec = if (liquidGlassPlayerEnabled) {
+                    animationSpec = if (liquidGlassPlayerEnabled || cassettePlayerEnabled) {
                         spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow)
                     } else {
                         tween(durationMillis = 290, easing = FastOutSlowInEasing)
                     }
                 )
                 if (liquidGlassPlayerEnabled) isLiquidGlassTransitionVisible = false
+                if (cassettePlayerEnabled) isCassetteTransitionVisible = false
             }
         }
         val collapseToMiniFast: () -> Unit = {
@@ -627,6 +632,7 @@ fun ExpandablePlayerSheet(
                     }
                 )
                 if (liquidGlassPlayerEnabled) isLiquidGlassTransitionVisible = false
+                if (cassettePlayerEnabled) isCassetteTransitionVisible = false
             }
         }
 
@@ -649,6 +655,7 @@ fun ExpandablePlayerSheet(
             }
             isExpanded = targetExpanded
             if (liquidGlassPlayerEnabled) isLiquidGlassTransitionVisible = true
+            if (cassettePlayerEnabled) isCassetteTransitionVisible = true
             coroutineScope.launch {
                 animOffsetY.snapTo(dragOffsetY)
                 isDragging = false
@@ -656,7 +663,7 @@ fun ExpandablePlayerSheet(
                 animOffsetY.animateTo(
                     targetValue = targetValue,
                     initialVelocity = velocityY,
-                    animationSpec = if (liquidGlassPlayerEnabled) {
+                    animationSpec = if (liquidGlassPlayerEnabled || cassettePlayerEnabled) {
                         spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow)
                     } else {
                         spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
@@ -664,6 +671,9 @@ fun ExpandablePlayerSheet(
                 )
                 if (liquidGlassPlayerEnabled && !targetExpanded) {
                     isLiquidGlassTransitionVisible = false
+                }
+                if (cassettePlayerEnabled && !targetExpanded) {
+                    isCassetteTransitionVisible = false
                 }
             }
         }
@@ -829,6 +839,9 @@ fun ExpandablePlayerSheet(
                                                 isDragging = true
                                                 if (liquidGlassPlayerEnabled) {
                                                     isLiquidGlassTransitionVisible = true
+                                                }
+                                                if (cassettePlayerEnabled) {
+                                                    isCassetteTransitionVisible = true
                                                 }
                                                 dragOffsetY = animOffsetY.value
                                             }
@@ -2127,7 +2140,7 @@ fun ExpandablePlayerSheet(
                 // The legacy player is used only when Liquid Glass is disabled.
                 // With Liquid Glass enabled, its full-screen composition is the sole
                 // expanded presentation; the legacy mini-player only fades away.
-                if (isExpanded && cassettePlayerEnabled) {
+                if ((isExpanded || isCassetteTransitionVisible) && cassettePlayerEnabled) {
                     CassetteExpandedPlayer(
                         track = track,
                         isPlaying = isPlaying,
